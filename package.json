@@ -3,6 +3,6 @@
   "devDependencies": {
     "@prettier/plugin-xml": "3.4.2",
     "prettier": "3.10.1",
-    "prettier-plugin-sort-json": "4.2.0"
+    "prettier-plugin-sort-json": "4.3.0"
   }
 }
