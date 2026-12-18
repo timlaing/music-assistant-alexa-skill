@@ -333,6 +333,48 @@ def _background(target, name):
     threading.Thread(target=target, name=name, daemon=True).start()
 
 
+def _ma_command_worker(device_id, player_id, command, ticket):
+    """Send one already-invalidated command unless a newer request took over."""
+
+    def superseded():
+        # A newer request (or a saved remap/unpairing) owns the player now.
+        return (
+            ticket is not None and not playback_requests.current(ticket)
+        ) or device_mapping.get_player_for_device(device_id) != player_id
+
+    if superseded():
+        return
+    # Mark first: MA's alexa provider echoes the intent back only after the
+    # command reaches it, and that one echo must be suppressed. The marker
+    # carries this worker's ticket so a newer request can tell an unsent
+    # marker from an echo.
+    marker = ma_control.mark_ma_triggered(device_id, command, ticket)
+    if ticket is not None and marker is None:
+        return  # superseded between the check and the mark
+    sent = ma_control.send_player_command(
+        player_id,
+        command,
+        is_superseded=superseded if ticket is not None else None,
+    )
+    if sent:
+        ma_control.confirm_ma_triggered(device_id, command, marker)
+    elif superseded():
+        # A newer request took over while this one waited for the player,
+        # so no echo of this command will arrive.
+        ma_control.clear_ma_triggered(device_id, command, marker)
+        logger.info(
+            "Dropped superseded MA %s for player %s",
+            _sanitize_log_value(command),
+            _sanitize_log_value(player_id),
+        )
+    else:
+        logger.warning(
+            "Failed to sync %s to MA player %s",
+            _sanitize_log_value(command),
+            _sanitize_log_value(player_id),
+        )
+
+
 def _sync_to_ma(handler_input, command):
     """Best-effort: forward `command` to this device's mapped MA player.
 
@@ -348,54 +390,17 @@ def _sync_to_ma(handler_input, command):
         playback_requests.begin(player_id) if command in ("stop", "pause") else None
     )
 
-    def superseded():
-        # A newer request (or a saved remap/unpairing) owns the player now.
-        return (
-            ticket is not None and not playback_requests.current(ticket)
-        ) or device_mapping.get_player_for_device(device_id) != player_id
-
-    def sync():
-        if superseded():
-            return
-        # Mark first: MA's alexa provider echoes the intent back only after
-        # the command reaches it, and that one echo must be suppressed. The
-        # marker carries this worker's ticket so a newer request can tell an
-        # unsent marker from an echo.
-        marker = ma_control.mark_ma_triggered(device_id, command, ticket)
-        if ticket is not None and marker is None:
-            return  # superseded between the check and the mark
-        sent = ma_control.send_player_command(
-            player_id,
-            command,
-            is_superseded=superseded if ticket is not None else None,
-        )
-        if sent:
-            ma_control.confirm_ma_triggered(device_id, command, marker)
-            return
-        if superseded():
-            # A newer request took over while this one waited for the
-            # player, so no echo of this command will arrive.
-            ma_control.clear_ma_triggered(device_id, command, marker)
-            logger.info(
-                "Dropped superseded MA %s for player %s",
-                _sanitize_log_value(command),
-                _sanitize_log_value(player_id),
-            )
-            return
-        logger.warning(
-            "Failed to sync %s to MA player %s",
-            _sanitize_log_value(command),
-            _sanitize_log_value(player_id),
-        )
+    def worker():
+        _ma_command_worker(device_id, player_id, command, ticket)
 
     if command in ("stop", "pause"):
         # Pause/Stop must return their directive immediately: MA can take
         # seconds to accept the command and Alexa times the skill out.
         # Resume/Next/Previous stay inline because their callers use the
         # outcome within the same response.
-        _background(sync, "ma-" + command)
+        _background(worker, "ma-" + command)
     else:
-        sync()
+        worker()
 
 
 def _sync_to_ma_unless_echo(handler_input, command):

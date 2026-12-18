@@ -30,7 +30,7 @@ from music_assistant_client.exceptions import (
 from music_assistant_models.errors import MusicAssistantError
 
 from env_secrets import get_env_secret
-from . import playback_requests
+from . import device_mapping, playback_requests
 
 logger = logging.getLogger(__name__)
 
@@ -112,9 +112,12 @@ def is_echo_of_ma_command(device_id, command):
         marker = _recent_ma_triggered.pop(key, None)
     if marker is None or marker.expires_at < time.time():
         return False
-    if marker.ticket is not None and not playback_requests.current(marker.ticket):
-        # The command was never sent: a newer request superseded it while it
-        # waited, so this request must be allowed to reach MA instead.
+    if marker.ticket is not None and (
+        not playback_requests.current(marker.ticket)
+        or device_mapping.get_player_for_device(device_id) != marker.ticket[0]
+    ):
+        # The command was never sent: a newer request (or a remap) superseded
+        # it, so this request must be allowed to reach MA instead.
         return False
     return True
 

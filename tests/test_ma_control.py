@@ -11,7 +11,7 @@ from music_assistant_client.exceptions import (
     InvalidServerVersion,
 )
 from music_assistant_models.errors import MusicAssistantError
-from skill import ma_control, playback_requests
+from skill import device_mapping, ma_control, playback_requests
 
 
 def _fake_client_context(client):
@@ -44,11 +44,29 @@ def test_expired_echo_marker_is_not_an_echo(monkeypatch):
 
 
 def test_unsent_marker_of_a_superseded_worker_is_not_an_echo():
+    device_mapping.set_player_for_device("dev-stale", "player")
     ticket = playback_requests.begin("player")
     ma_control.mark_ma_triggered("dev-stale", "pause", ticket)
     # A newer request takes over the player while the command waits.
     playback_requests.begin("player")
     assert ma_control.is_echo_of_ma_command("dev-stale", "pause") is False
+
+
+def test_unsent_marker_from_the_previous_mapping_is_not_an_echo():
+    device_mapping.set_player_for_device("dev-map", "old-player")
+    ticket = playback_requests.begin("old-player")
+    ma_control.mark_ma_triggered("dev-map", "pause", ticket)
+    device_mapping.set_player_for_device("dev-map", "new-player")
+    assert ma_control.is_echo_of_ma_command("dev-map", "pause") is False
+
+
+def test_sent_marker_survives_a_remap():
+    device_mapping.set_player_for_device("dev-map-sent", "old-player")
+    ticket = playback_requests.begin("old-player")
+    marker = ma_control.mark_ma_triggered("dev-map-sent", "pause", ticket)
+    ma_control.confirm_ma_triggered("dev-map-sent", "pause", marker)
+    device_mapping.set_player_for_device("dev-map-sent", "new-player")
+    assert ma_control.is_echo_of_ma_command("dev-map-sent", "pause") is True
 
 
 def test_superseded_worker_cannot_replace_a_newer_marker():
