@@ -172,6 +172,13 @@ def simulator_send():
                 "body": json.dumps(skill.serializer.serialize(response)),
             }
         )
-    except Exception as e:
+    except Exception:
         current_app.logger.exception("Simulator request failed")
-        return jsonify({"status_code": 500, "body": str(e)})
+        # Keep exception details in the server log: the response is shown in a
+        # web page and must not expose stack traces or internal paths.
+        return jsonify(
+            {
+                "status_code": 500,
+                "body": "Simulator request failed; check the server log for details.",
+            }
+        )

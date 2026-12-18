@@ -145,6 +145,10 @@ def test_simulator_send_reports_a_skill_error(client, monkeypatch):
         "/simulator/send", headers=AUTH, json={"intent": "NoSuchIntent"}
     ).json
     assert answer["status_code"] == 500
+    # Exception details stay in the server log instead of the HTTP response.
+    assert (
+        answer["body"] == "Simulator request failed; check the server log for details."
+    )
 
 
 def test_load_model_intents_parses_en_us_model():
