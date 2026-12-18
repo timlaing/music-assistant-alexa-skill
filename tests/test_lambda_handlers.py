@@ -128,7 +128,41 @@ def test_session_ended_logs_reason_and_error(caplog):
         )
     warnings = _session_end_warnings(caplog)
     assert any("reason=ERROR" in message for message in warnings)
-    assert any("error=" in message and "Invalid URL" in message for message in warnings)
+    assert any("error type=INVALID_RESPONSE" in message for message in warnings)
+    assert any("error message=Invalid URL" in message for message in warnings)
+
+
+def test_session_ended_error_keeps_type_and_long_message(caplog):
+    long_message = "Invalid SSML in the response: " + "detail " * 50
+    assert len(long_message) > 128
+    with caplog.at_level(logging.WARNING, logger="lambda_function"):
+        invoke(
+            event(
+                "SessionEndedRequest",
+                reason="ERROR",
+                error={"type": "INVALID_RESPONSE", "message": long_message},
+            )
+        )
+    warnings = _session_end_warnings(caplog)
+    # The type survives even when the message is long...
+    assert any("error type=INVALID_RESPONSE" in message for message in warnings)
+    # ...and the message is not cut at the default 128-char limit.
+    assert any(long_message in message for message in warnings)
+
+
+def test_session_ended_on_device_without_audio_player_still_logs(caplog):
+    # CheckAudioInterfaceHandler must not swallow session-end diagnostics on
+    # a device without the AudioPlayer interface.
+    with caplog.at_level(logging.WARNING, logger="lambda_function"):
+        response = invoke(
+            event(
+                "SessionEndedRequest",
+                interfaces={"Alexa.Presentation.APL": {}},
+                reason="ERROR",
+            )
+        )
+    assert response == {}
+    assert any("reason=ERROR" in message for message in _session_end_warnings(caplog))
 
 
 def test_session_ended_without_reason_or_error_logs_no_warning(caplog):
