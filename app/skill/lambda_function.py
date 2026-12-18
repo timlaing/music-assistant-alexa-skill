@@ -4,6 +4,7 @@ import gettext
 import logging
 import os
 import re
+import threading
 import time
 
 from ask_sdk.standard import StandardSkillBuilder
@@ -269,6 +270,7 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
                 # validate=True: play()'s validation speaks the usual
                 # reachability error instead of silently serving a 404 URL.
 
+        _supersede_pending_playback(handler_input)
         return util.play(
             url=url,
             offset=0,
@@ -327,16 +329,103 @@ def _device_id_from(handler_input):
         return None
 
 
-def _sync_to_ma_unless_echo(handler_input, command):
-    """Best-effort: forward pause/stop/resume to MA, unless this request is
-    the echo of a command we ourselves just triggered on MA (see ma_control
-    docstring for why that echo happens and must be suppressed once).
+def _background(target, name):
+    """Run target in a daemon thread so the Alexa response is not delayed."""
+    threading.Thread(target=target, name=name, daemon=True).start()
+
+
+def _ma_command_worker(device_id, player_id, command, ticket):
+    """Send one already-invalidated command unless a newer request took over."""
+
+    def superseded():
+        # A newer request (or a saved remap/unpairing) owns the player now.
+        return (
+            ticket is not None and not playback_requests.current(ticket)
+        ) or device_mapping.get_player_for_device(device_id) != player_id
+
+    if superseded():
+        return
+    # Mark first: MA's alexa provider echoes the intent back only after the
+    # command reaches it, and that one echo must be suppressed. The marker
+    # carries this worker's ticket so a newer request can tell an unsent
+    # marker from an echo.
+    marker = ma_control.mark_ma_triggered(
+        device_id, command, ticket, is_superseded=superseded
+    )
+    if ticket is not None and marker is None:
+        return  # superseded between the check and the mark
+    sent = ma_control.send_player_command(
+        player_id,
+        command,
+        is_superseded=superseded if ticket is not None else None,
+        echo_marker=marker if ticket is not None else None,
+    )
+    if sent:
+        ma_control.confirm_ma_triggered(device_id, command, marker)
+        return
+    if marker is not None and marker.sent:
+        # The call may have reached MA before failing: keep the marker so a
+        # possible echo is still suppressed; it expires on its own.
+        logger.warning(
+            "Uncertain MA %s for player %s; keeping its echo marker",
+            _sanitize_log_value(command),
+            _sanitize_log_value(player_id),
+        )
+        return
+    # Nothing was sent, so no echo of this command will arrive: releasing the
+    # marker keeps it from swallowing the next genuine Pause/Stop.
+    ma_control.clear_ma_triggered(device_id, command, marker)
+    if superseded():
+        logger.info(
+            "Dropped superseded MA %s for player %s",
+            _sanitize_log_value(command),
+            _sanitize_log_value(player_id),
+        )
+    else:
+        logger.warning(
+            "Failed to sync %s to MA player %s",
+            _sanitize_log_value(command),
+            _sanitize_log_value(player_id),
+        )
+
+
+def _sync_to_ma(handler_input, command):
+    """Best-effort: forward `command` to this device's mapped MA player.
 
     Always lets the caller's normal Alexa-side action proceed regardless of
     outcome here - this is a secondary sync, not the primary response.
     """
     device_id = _device_id_from(handler_input)
+    player_id = device_mapping.get_player_for_device(device_id)
+    if not player_id:
+        return
 
+    ticket = (
+        playback_requests.begin(player_id) if command in ("stop", "pause") else None
+    )
+
+    def worker():
+        _ma_command_worker(device_id, player_id, command, ticket)
+
+    if command in ("stop", "pause"):
+        # Pause/Stop must return their directive immediately: MA can take
+        # seconds to accept the command and Alexa times the skill out.
+        # Resume/Next/Previous stay inline because their callers use the
+        # outcome within the same response.
+        _background(worker, "ma-" + command)
+    else:
+        worker()
+
+
+def _sync_to_ma_unless_echo(handler_input, command):
+    """_sync_to_ma for intent requests, ignoring the echo of our own command.
+
+    See ma_control's docstring for why MA echoes the intent back and why that
+    one echo must be suppressed. The Alexa-side action is not skipped: the
+    echo is indistinguishable from a genuine user request, and ignoring a real
+    Pause/Stop is worse than a redundant directive for the echo.
+    """
+    device_id = _device_id_from(handler_input)
     if ma_control.is_echo_of_ma_command(device_id, command):
         logger.info(
             "Suppressing MA %s: echo of our own MA-triggered command for device_id=%s",
@@ -344,20 +433,14 @@ def _sync_to_ma_unless_echo(handler_input, command):
             _sanitize_log_value(device_id),
         )
         return
+    _sync_to_ma(handler_input, command)
 
-    player_id = device_mapping.get_player_for_device(device_id)
-    if not player_id:
-        return
 
-    if command in ("stop", "pause"):
+def _supersede_pending_playback(handler_input):
+    """A direct play start cancels deferred pause/stop work for this player."""
+    player_id = device_mapping.get_player_for_device(_device_id_from(handler_input))
+    if player_id:
         playback_requests.begin(player_id)
-    ma_control.mark_ma_triggered(device_id, command)
-    if not ma_control.send_player_command(player_id, command):
-        logger.warning(
-            "Failed to sync %s to MA player %s",
-            _sanitize_log_value(command),
-            _sanitize_log_value(player_id),
-        )
 
 
 # How long the launch/play handler waits for MA to push a refreshed stream
@@ -537,6 +620,7 @@ class ResumeIntentHandler(AbstractRequestHandler):
 
         offset = util.get_resume_offset(_device_id_from(handler_input), url)
 
+        _supersede_pending_playback(handler_input)
         return util.play(
             url=url,
             offset=offset,
@@ -824,6 +908,7 @@ class PlayCommandHandler(AbstractRequestHandler):
             ).set_should_end_session(True)
             return handler_input.response_builder.response
 
+        _supersede_pending_playback(handler_input)
         return util.play(
             url=url,
             offset=0,
@@ -881,10 +966,12 @@ class PauseCommandHandler(AbstractRequestHandler):
     def handle(self, handler_input):
         # type: (HandlerInput) -> Response
         logger.info("In PauseCommandHandler")
-        player_id = device_mapping.get_player_for_device(_device_id_from(handler_input))
-        if player_id:
-            # A start still pending after a spoken answer must not override the button.
-            playback_requests.begin(player_id)
+        # A start still pending after a spoken answer must not override the
+        # button, and the pause has to reach the mapped MA player too: an
+        # outstanding voice pause is superseded here, so it can no longer
+        # deliver its own command. This is not an intent, so a leftover echo
+        # marker must not be mistaken for one - the button always wins.
+        _sync_to_ma(handler_input, "pause")
         return util.stop(text=None, response_builder=handler_input.response_builder)
 
 

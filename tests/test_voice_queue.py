@@ -252,6 +252,50 @@ class VoiceQueueTests(unittest.IsolatedAsyncioTestCase):
         client = NS(music=NS(search=AsyncMock(return_value=NS(tracks=[song]))))
         self.assertIs(await v.find_music(client, "Stand by Me", "track"), song)
 
+    async def test_artist_query_searches_title_before_full_phrase(self):
+        client = NS(music=NS(search=AsyncMock(return_value=NS(tracks=[]))))
+        with self.assertRaisesRegex(ValueError, "by that artist"):
+            await v.find_music(client, "One by Metallica", "track")
+        self.assertEqual(
+            [call.args[0] for call in client.music.search.await_args_list],
+            ["One", "One by Metallica", "One", "One by Metallica"],
+        )
+
+    async def test_artist_query_uses_full_phrase_when_title_search_fails(self):
+        song = NS(name="One", artists=[NS(name="Metallica")])
+
+        async def search(query, **kwargs):
+            if kwargs["library_only"]:
+                return NS(tracks=[])
+            if query == "One":
+                raise v.MusicAssistantError("provider down")
+            return NS(tracks=[song])
+
+        client = NS(music=NS(search=search))
+        self.assertIs(await v.find_music(client, "One by Metallica", "track"), song)
+
+    async def test_find_music_searches_the_library_before_online_providers(self):
+        local = NS(name="Song", artists=[NS(name="Artist")])
+        client = NS(music=NS(search=AsyncMock(return_value=NS(tracks=[local]))))
+        self.assertIs(await v.find_music(client, "Song", "track"), local)
+        client.music.search.assert_awaited_once_with(
+            "Song", media_types=[v.MediaType.TRACK], limit=25, library_only=True
+        )
+
+    async def test_find_music_falls_back_online_when_the_library_has_nothing(self):
+        online = NS(name="Song", artists=[NS(name="Artist")])
+        client = NS(
+            music=NS(search=AsyncMock(side_effect=[NS(tracks=[]), NS(tracks=[online])]))
+        )
+        self.assertIs(await v.find_music(client, "Song", "track"), online)
+        self.assertEqual(
+            [
+                call.kwargs["library_only"]
+                for call in client.music.search.await_args_list
+            ],
+            [True, False],
+        )
+
     async def test_playlist_shuffle_preserves_current_with_mixed_albums(self):
         source = NS(uri="provider://playlist/1", media_type=v.MediaType.PLAYLIST)
         items = [

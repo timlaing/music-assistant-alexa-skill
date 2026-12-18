@@ -116,43 +116,86 @@ def artist_matches(item, requested):
     )
 
 
+async def search_music(client, search, kind, library_only):
+    """Search one provider scope, keeping only items that can play now."""
+    results = await client.music.search(
+        search, media_types=[MediaType(kind)], limit=25, library_only=library_only
+    )
+    items = getattr(
+        results, {"track": "tracks", "artist": "artists", "album": "albums"}[kind]
+    )
+    return [item for item in items if getattr(item, "available", True)]
+
+
+def best_match(candidates, query, title, artist):
+    """The best already-found candidate for the request, or None."""
+    if not candidates:
+        return None
+    if not artist:
+        return min(
+            candidates, key=lambda item: normalized(item.name) != normalized(title)
+        )
+    # Titles such as Stand by Me contain 'by' without an artist qualifier.
+    exact_phrase = [
+        item for item in candidates if normalized(item.name) == normalized(query)
+    ]
+    if exact_phrase:
+        return exact_phrase[0]
+    matches = [
+        item
+        for item in candidates
+        if artist_matches(item, artist)
+        and normalized(base_title(item.name)) == normalized(title)
+    ]
+    if not matches:
+        return None
+    return min(matches, key=lambda item: normalized(item.name) != normalized(title))
+
+
+async def search_scope(client, searches, kind, library_only):
+    """All candidates for one scope, plus a failed query to report later.
+
+    A library failure propagates: it is not the same as an empty library.
+    In the provider pass a supplementary query may fail after another one
+    already found what we need, so its error is only raised when nothing
+    matched.
+    """
+    candidates = []
+    error = None
+    for search in searches:
+        try:
+            candidates.extend(
+                await search_music(client, search, kind, library_only=library_only)
+            )
+        except Exception as exc:
+            if library_only:
+                raise
+            error = error or exc
+    return candidates, error
+
+
 async def find_music(client, query, kind):
     title, artist = (
         title_and_artist(query) if kind in ("track", "album") else (query, None)
     )
-    searches = [query] if not artist else [query, title]
-    candidates = []
-    for search in searches:
-        results = await client.music.search(
-            search, media_types=[MediaType(kind)], limit=25
-        )
-        items = getattr(
-            results, {"track": "tracks", "artist": "artists", "album": "albums"}[kind]
-        )
-        candidates.extend(item for item in items if getattr(item, "available", True))
-        if artist:
-            # Titles such as Stand by Me contain 'by' without an artist qualifier.
-            exact_phrase = [
-                item
-                for item in candidates
-                if normalized(item.name) == normalized(query)
-            ]
-            if exact_phrase:
-                return exact_phrase[0]
-            matches = [
-                item
-                for item in candidates
-                if artist_matches(item, artist)
-                and normalized(base_title(item.name)) == normalized(title)
-            ]
-            if matches:
-                return min(
-                    matches, key=lambda item: normalized(item.name) != normalized(title)
-                )
-        elif candidates:
-            return min(
-                candidates, key=lambda item: normalized(item.name) != normalized(title)
-            )
+    # The parsed title is the more precise search when the request had a
+    # "by <artist>" qualifier; the full phrase stays as a fallback for titles
+    # that themselves contain "by" (Stand by Me).
+    searches = [query] if not artist else [title, query]
+    # The local library answers in milliseconds, while an online provider can
+    # be slow or rate-limited; searching the library first keeps local tracks
+    # from timing out. Only fall back to the full provider search when the
+    # library has no match.
+    for library_only in (True, False):
+        # Gather every query form for this scope before choosing: the title
+        # search can return a same-named track by the parsed artist while the
+        # exact phrase (Stand by Me) only appears for the full query.
+        candidates, error = await search_scope(client, searches, kind, library_only)
+        match = best_match(candidates, query, title, artist)
+        if match is not None:
+            return match
+        if error is not None:
+            raise error
     raise ValueError(
         "I could not find that " + kind + (" by that artist." if artist else ".")
     )
@@ -223,7 +266,10 @@ async def prepare_music(player_id, query="", kind="track", recommended=False):
             "media": media,
             "name": name,
             "announcement": announcement,
-            "radio": recommended or kind == "track",
+            # Only explicit radio/recommendation requests build a dynamic mix:
+            # doing it for every song holds the player's playback lock while
+            # the mix is generated, freezing controls when a provider stalls.
+            "radio": recommended,
             "recommended": recommended,
         }
 

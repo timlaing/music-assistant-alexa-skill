@@ -40,11 +40,12 @@ class SelectionTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(args.kwargs["shuffle"])
             client.music.search.assert_not_called()
         else:
-            args = client.player_queues.play_media.call_args
-            self.assertEqual(args.args, ("echo-queue", item.uri))
-            self.assertTrue(args.kwargs["radio_mode"])
+            args = client.send_command.call_args
+            self.assertEqual(args.kwargs["media"], item.uri)
+            self.assertFalse(args.kwargs["radio_mode"])
+            client.player_queues.play_media.assert_not_called()
 
-    async def test_song_radio(self):
+    async def test_song_plays_without_radio(self):
         await self.check_play(False)
 
     async def test_library_playlist(self):

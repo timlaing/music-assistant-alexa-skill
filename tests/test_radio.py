@@ -487,9 +487,10 @@ async def test_track_resolution_never_calls_ma_stop_or_repeats_search(connected)
     assert events == ["search"]
     client.player_queues.stop.assert_not_awaited()
     await v.play_music_selection(selection)
-    assert events == ["search", "play", "mix"]
+    # A plain song request plays just that song; no mix generation.
+    assert events == ["search", "play"]
     client.music.search.assert_awaited_once()
-    assert selection["radio"]
+    assert not selection["radio"]
 
 
 @run_async

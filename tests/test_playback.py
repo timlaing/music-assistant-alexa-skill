@@ -259,7 +259,7 @@ def test_voice_controls_route_to_mapped_player(monkeypatch, intent, command):
     monkeypatch.setattr(
         ma_control,
         "send_player_command",
-        lambda player, cmd: called.append((player, cmd)) or True,
+        lambda player, cmd, **_: called.append((player, cmd)) or True,
     )
     invoke(event("IntentRequest", intent=intent))
     assert called == [("ma-player", command)]
@@ -278,11 +278,14 @@ def test_missing_and_invalid_ma_credentials(monkeypatch):
 
 def test_pause_stop_resume_echo_is_consumed_once(monkeypatch):
     device_mapping.set_player_for_device("echo-1", "player")
+    # The MA sync runs in the background in production; run it inline here so
+    # the echoed intent is checked after the marker was set.
+    monkeypatch.setattr(handlers, "_background", lambda target, name: target())
     called = []
     monkeypatch.setattr(
         ma_control,
         "send_player_command",
-        lambda player, command: called.append(command) or True,
+        lambda player, command, **_: called.append(command) or True,
     )
     invoke(event("IntentRequest", intent="AMAZON.PauseIntent"))
     invoke(event("IntentRequest", intent="AMAZON.PauseIntent"))
@@ -432,7 +435,7 @@ def test_launch_refreshes_stale_stream_url(monkeypatch, echo_marks):
     monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
     sent = []
 
-    def fake_send(player, command):
+    def fake_send(player, command, **_):
         sent.append((player, command))
         # MA starts a new flow session and pushes its URL like /ma/push-url.
         shared_store.set_ma({"streamUrl": FRESH_URL, "title": "Track"})
@@ -454,7 +457,7 @@ def test_launch_stale_url_unmapped_device_speaks(monkeypatch, echo_marks):
     monkeypatch.setattr(
         ma_control,
         "send_player_command",
-        lambda player, command: sent.append((player, command)) or True,
+        lambda player, command, **_: sent.append((player, command)) or True,
     )
 
     response = invoke(event())
@@ -469,7 +472,9 @@ def test_launch_stale_url_refresh_timeout_speaks_error(monkeypatch, echo_marks):
     monkeypatch.setattr(handlers, "_REFRESH_POLL_SECONDS", 0.01)
     shared_store.set_ma({"streamUrl": STALE_URL, "title": "Track"})
     monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
-    monkeypatch.setattr(ma_control, "send_player_command", lambda player, cmd: True)
+    monkeypatch.setattr(
+        ma_control, "send_player_command", lambda player, cmd, **_: True
+    )
 
     response = invoke(event())
     # Refresh failed: play() re-validates the stored URL and speaks the
@@ -496,7 +501,7 @@ def test_launch_refreshes_stale_stream_url_via_ma_resume(monkeypatch):
     shared_store.set_ma({"streamUrl": STALE_URL, "title": "t"})
     sent = []
 
-    def fake_send(player, command):
+    def fake_send(player, command, **_):
         sent.append((player, command))
         # MA starts a new flow session and pushes its URL, as /ma/push-url would.
         shared_store.set_ma({"streamUrl": FRESH_URL, "title": "t"})
@@ -536,7 +541,7 @@ def test_launch_refresh_timeout_speaks_reachability_error(monkeypatch):
     monkeypatch.setattr(
         ma_control,
         "send_player_command",
-        lambda player, command: sent.append((player, command)) or True,
+        lambda player, command, **_: sent.append((player, command)) or True,
     )
 
     response = invoke(event())
@@ -574,7 +579,7 @@ def test_launch_stale_detection_skipped_when_validation_disabled(monkeypatch):
     monkeypatch.setattr(
         ma_control,
         "send_player_command",
-        lambda player, command: sent.append(command) or True,
+        lambda player, command, **_: sent.append(command) or True,
     )
     shared_store.set_ma({"streamUrl": STALE_URL, "title": "t"})
 

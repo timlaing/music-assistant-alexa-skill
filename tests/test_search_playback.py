@@ -115,14 +115,10 @@ async def test_resolved_request_reaches_exact_initial_playback(
     assert initial["option"] == QueueOption.REPLACE
     assert initial["radio_mode"] is False
     assert initial["shuffle"] is False
-    if kind == "track":
-        client.player_queues.play_media.assert_awaited_once_with(
-            "echo", chosen.uri, option=QueueOption.REPLACE_NEXT, radio_mode=True
-        )
-    else:
-        # Finite artist/album requests never route through mix generation.
-        client.player_queues.play_media.assert_not_awaited()
-        client.send_command.assert_awaited_once()
+    # Only explicit radio/recommendation requests build a mix: a plain song
+    # request must not hold the player lock while a provider may be stalling.
+    client.player_queues.play_media.assert_not_awaited()
+    client.send_command.assert_awaited_once()
 
 
 @run_async
