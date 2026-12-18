@@ -252,6 +252,28 @@ class VoiceQueueTests(unittest.IsolatedAsyncioTestCase):
         client = NS(music=NS(search=AsyncMock(return_value=NS(tracks=[song]))))
         self.assertIs(await v.find_music(client, "Stand by Me", "track"), song)
 
+    async def test_find_music_searches_the_library_before_online_providers(self):
+        local = NS(name="Song", artists=[NS(name="Artist")])
+        client = NS(music=NS(search=AsyncMock(return_value=NS(tracks=[local]))))
+        self.assertIs(await v.find_music(client, "Song", "track"), local)
+        client.music.search.assert_awaited_once_with(
+            "Song", media_types=[v.MediaType.TRACK], limit=25, library_only=True
+        )
+
+    async def test_find_music_falls_back_online_when_the_library_has_nothing(self):
+        online = NS(name="Song", artists=[NS(name="Artist")])
+        client = NS(
+            music=NS(search=AsyncMock(side_effect=[NS(tracks=[]), NS(tracks=[online])]))
+        )
+        self.assertIs(await v.find_music(client, "Song", "track"), online)
+        self.assertEqual(
+            [
+                call.kwargs["library_only"]
+                for call in client.music.search.await_args_list
+            ],
+            [True, False],
+        )
+
     async def test_playlist_shuffle_preserves_current_with_mixed_albums(self):
         source = NS(uri="provider://playlist/1", media_type=v.MediaType.PLAYLIST)
         items = [

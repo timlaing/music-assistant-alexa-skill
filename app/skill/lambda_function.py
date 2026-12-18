@@ -4,6 +4,7 @@ import gettext
 import logging
 import os
 import re
+import threading
 import time
 
 from ask_sdk.standard import StandardSkillBuilder
@@ -327,6 +328,11 @@ def _device_id_from(handler_input):
         return None
 
 
+def _background(target, name):
+    """Run target in a daemon thread so the Alexa response is not delayed."""
+    threading.Thread(target=target, name=name, daemon=True).start()
+
+
 def _sync_to_ma_unless_echo(handler_input, command):
     """Best-effort: forward pause/stop/resume to MA, unless this request is
     the echo of a command we ourselves just triggered on MA (see ma_control
@@ -351,13 +357,26 @@ def _sync_to_ma_unless_echo(handler_input, command):
 
     if command in ("stop", "pause"):
         playback_requests.begin(player_id)
-    ma_control.mark_ma_triggered(device_id, command)
-    if not ma_control.send_player_command(player_id, command):
-        logger.warning(
-            "Failed to sync %s to MA player %s",
-            _sanitize_log_value(command),
-            _sanitize_log_value(player_id),
-        )
+
+    def sync():
+        # Mark first: MA's alexa provider echoes the intent back only after
+        # the command reaches it, and that one echo must be suppressed.
+        ma_control.mark_ma_triggered(device_id, command)
+        if not ma_control.send_player_command(player_id, command):
+            logger.warning(
+                "Failed to sync %s to MA player %s",
+                _sanitize_log_value(command),
+                _sanitize_log_value(player_id),
+            )
+
+    if command in ("stop", "pause"):
+        # Pause/Stop must return their directive immediately: MA can take
+        # seconds to accept the command and Alexa times the skill out.
+        # Resume/Next/Previous stay inline because their callers use the
+        # outcome within the same response.
+        _background(sync, "ma-" + command)
+    else:
+        sync()
 
 
 # How long the launch/play handler waits for MA to push a refreshed stream

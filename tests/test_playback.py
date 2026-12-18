@@ -278,6 +278,9 @@ def test_missing_and_invalid_ma_credentials(monkeypatch):
 
 def test_pause_stop_resume_echo_is_consumed_once(monkeypatch):
     device_mapping.set_player_for_device("echo-1", "player")
+    # The MA sync runs in the background in production; run it inline here so
+    # the echoed intent is checked after the marker was set.
+    monkeypatch.setattr(handlers, "_background", lambda target, name: target())
     called = []
     monkeypatch.setattr(
         ma_control,

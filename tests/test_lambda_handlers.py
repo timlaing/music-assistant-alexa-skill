@@ -171,12 +171,39 @@ def test_stop_intent_sends_stop_directive(monkeypatch):
 
 def test_pause_sync_failure_still_stops_alexa(monkeypatch):
     device_mapping.set_player_for_device("echo-syncfail", "player")
+    monkeypatch.setattr(handlers, "_background", lambda target, name: target())
     monkeypatch.setattr(ma_control, "send_player_command", lambda p, c: False)
     response = invoke(
         event("IntentRequest", intent="AMAZON.PauseIntent", device="echo-syncfail")
     )
     assert _directive_types(response) == ["AudioPlayer.Stop"]
     assert response["shouldEndSession"] is True
+
+
+@pytest.mark.parametrize(
+    "intent,command",
+    [("AMAZON.PauseIntent", "pause"), ("AMAZON.StopIntent", "stop")],
+)
+def test_pause_and_stop_sync_to_ma_after_the_directive(monkeypatch, intent, command):
+    device = "echo-bg-" + command
+    device_mapping.set_player_for_device(device, "player")
+    queued = []
+    monkeypatch.setattr(
+        handlers, "_background", lambda target, name: queued.append((target, name))
+    )
+    sent = []
+    monkeypatch.setattr(
+        ma_control, "send_player_command", lambda p, c: sent.append((p, c)) or True
+    )
+
+    response = invoke(event("IntentRequest", intent=intent, device=device))
+
+    assert _directive_types(response) == ["AudioPlayer.Stop"]
+    # The MA round trip is queued, not awaited before the directive.
+    assert sent == []
+    assert [name for _, name in queued] == ["ma-" + command]
+    queued[0][0]()
+    assert sent == [("player", command)]
 
 
 def test_pause_intent_new_apl_session_renders_document(monkeypatch):
