@@ -167,6 +167,10 @@ class CheckAudioInterfaceHandler(AbstractRequestHandler):
 
     def can_handle(self, handler_input):
         # type: (HandlerInput) -> bool
+        # Session-end requests carry the reason/error for a rejected response;
+        # SkillEventHandler has to log them even on devices without audio.
+        if is_request_type("SessionEndedRequest")(handler_input):
+            return False
         if (
             handler_input.request_envelope.context
             and handler_input.request_envelope.context.system
@@ -207,6 +211,42 @@ class SkillEventHandler(AbstractRequestHandler):
     def handle(self, handler_input):
         # type: (HandlerInput) -> Response
         logger.info("In SkillEventHandler")
+        # A response Alexa rejects (e.g. a Play with an invalid URL) only
+        # shows up here: the Echo just says there was a problem with the
+        # skill's response. Log the request's reason/error when present so
+        # the actual cause is diagnosable.
+        request = handler_input.request_envelope.request
+        reason = getattr(request, "reason", None)
+        error = getattr(request, "error", None)
+        if reason:
+            # SessionEndedReason is an enum; log its bare value (e.g. ERROR).
+            logger.warning(
+                "Session ended: reason=%s",
+                _sanitize_log_value(getattr(reason, "value", reason)),
+            )
+        if error:
+            # The message is the only place the cause shows up, so give it
+            # more room than the default 128-char cap. The error type gets
+            # its own field so truncation can never drop it.
+            error_type = getattr(error, "object_type", None) or getattr(
+                error, "type", None
+            )
+            error_message = getattr(error, "message", None)
+            if error_type:
+                # SessionEndedErrorType is an enum too; log its bare value.
+                logger.warning(
+                    "Session ended: error type=%s",
+                    _sanitize_log_value(getattr(error_type, "value", error_type)),
+                )
+            if error_message:
+                logger.warning(
+                    "Session ended: error message=%s",
+                    _sanitize_log_value(error_message, limit=512),
+                )
+            if not error_type and not error_message:
+                logger.warning(
+                    "Session ended: error=%s", _sanitize_log_value(error, limit=512)
+                )
         return handler_input.response_builder.response
 
 
