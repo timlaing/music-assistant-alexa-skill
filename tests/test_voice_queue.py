@@ -252,6 +252,15 @@ class VoiceQueueTests(unittest.IsolatedAsyncioTestCase):
         client = NS(music=NS(search=AsyncMock(return_value=NS(tracks=[song]))))
         self.assertIs(await v.find_music(client, "Stand by Me", "track"), song)
 
+    async def test_artist_query_searches_title_before_full_phrase(self):
+        client = NS(music=NS(search=AsyncMock(return_value=NS(tracks=[]))))
+        with self.assertRaisesRegex(ValueError, "by that artist"):
+            await v.find_music(client, "One by Metallica", "track")
+        self.assertEqual(
+            [call.args[0] for call in client.music.search.await_args_list],
+            ["One", "One by Metallica", "One", "One by Metallica"],
+        )
+
     async def test_find_music_searches_the_library_before_online_providers(self):
         local = NS(name="Song", artists=[NS(name="Artist")])
         client = NS(music=NS(search=AsyncMock(return_value=NS(tracks=[local]))))

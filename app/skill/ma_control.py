@@ -71,6 +71,14 @@ def is_echo_of_ma_command(device_id, command):
     return expires_at is not None and expires_at >= time.time()
 
 
+def clear_ma_triggered(device_id, command):
+    """Drop a marker for a command that was never sent (superseded meanwhile)."""
+    if not device_id:
+        return
+    with _recent_lock:
+        _recent_ma_triggered.pop((device_id, command), None)
+
+
 async def _play_relative_index(client, player_id, offset):
     """Jump the active queue to current_index + offset (clamped to 0).
 
@@ -162,11 +170,17 @@ def list_ma_players():
     return players
 
 
-def send_player_command(player_id, command):
+def send_player_command(player_id, command, is_superseded=None):
     """Send a command to a Music Assistant player. Returns True on success.
 
     This opens a short-lived connection per call; commands are infrequent
     (voice-triggered), so the connection overhead is not a concern here.
+
+    ``is_superseded`` is an optional callable checked once the player's write
+    lock has been settled (waited for or timed out) and right before the
+    command is sent: a newer request may have taken over the player while
+    this one waited, and its playback must not be paused or stopped by the
+    older command.
     """
     if command not in SUPPORTED_COMMANDS:
         raise ValueError(f"Unsupported MA command: {command}")
@@ -183,6 +197,11 @@ def send_player_command(player_id, command):
     # 8 s for the answer; the command has superseded that start, so go ahead.
     locked = lock.acquire(timeout=COMMAND_LOCK_WAIT)
     try:
+        if is_superseded is not None and is_superseded():
+            logger.info(
+                "Dropping superseded %s command for player %s", command, player_id
+            )
+            return False
         asyncio.run(_send_command(server_url, token, player_id, command))
         return True
     except (CannotConnect, ConnectionFailed, InvalidServerVersion) as e:

@@ -355,19 +355,41 @@ def _sync_to_ma_unless_echo(handler_input, command):
     if not player_id:
         return
 
-    if command in ("stop", "pause"):
-        playback_requests.begin(player_id)
+    ticket = (
+        playback_requests.begin(player_id) if command in ("stop", "pause") else None
+    )
+
+    def superseded():
+        return ticket is not None and not playback_requests.current(ticket)
 
     def sync():
+        if superseded():
+            return
         # Mark first: MA's alexa provider echoes the intent back only after
         # the command reaches it, and that one echo must be suppressed.
         ma_control.mark_ma_triggered(device_id, command)
-        if not ma_control.send_player_command(player_id, command):
-            logger.warning(
-                "Failed to sync %s to MA player %s",
+        sent = ma_control.send_player_command(
+            player_id,
+            command,
+            is_superseded=superseded if ticket is not None else None,
+        )
+        if sent:
+            return
+        if superseded():
+            # A newer request took over while this one waited for the
+            # player, so no echo of this command will arrive.
+            ma_control.clear_ma_triggered(device_id, command)
+            logger.info(
+                "Dropped superseded MA %s for player %s",
                 _sanitize_log_value(command),
                 _sanitize_log_value(player_id),
             )
+            return
+        logger.warning(
+            "Failed to sync %s to MA player %s",
+            _sanitize_log_value(command),
+            _sanitize_log_value(player_id),
+        )
 
     if command in ("stop", "pause"):
         # Pause/Stop must return their directive immediately: MA can take

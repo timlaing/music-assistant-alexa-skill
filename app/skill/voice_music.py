@@ -156,7 +156,10 @@ async def find_music(client, query, kind):
     title, artist = (
         title_and_artist(query) if kind in ("track", "album") else (query, None)
     )
-    searches = [query] if not artist else [query, title]
+    # The parsed title is the more precise search when the request had a
+    # "by <artist>" qualifier; the full phrase stays as a fallback for titles
+    # that themselves contain "by" (Stand by Me).
+    searches = [query] if not artist else [title, query]
     # The local library answers in milliseconds, while an online provider can
     # be slow or rate-limited; searching the library first keeps local tracks
     # from timing out. Only fall back to the full provider search when the
