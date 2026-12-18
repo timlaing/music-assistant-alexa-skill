@@ -71,8 +71,12 @@ def mark_ma_triggered(device_id, command, ticket=None):
     """
     if not device_id:
         return None
-    marker = _EchoMarker(ticket)
     with _recent_lock:
+        # Installing and checking must be atomic: a newer request may mark
+        # between the caller's check and this call, and its marker must win.
+        if ticket is not None and not playback_requests.current(ticket):
+            return None
+        marker = _EchoMarker(ticket)
         _recent_ma_triggered[(device_id, command)] = marker
     return marker
 

@@ -51,6 +51,16 @@ def test_unsent_marker_of_a_superseded_worker_is_not_an_echo():
     assert ma_control.is_echo_of_ma_command("dev-stale", "pause") is False
 
 
+def test_superseded_worker_cannot_replace_a_newer_marker():
+    ticket = playback_requests.begin("player")
+    # A newer request marks while the older worker is between check and mark.
+    ma_control.mark_ma_triggered("dev-race", "pause")
+    playback_requests.begin("player")
+    assert ma_control.mark_ma_triggered("dev-race", "pause", ticket) is None
+    # The newer marker is untouched and still suppresses its echo.
+    assert ma_control.is_echo_of_ma_command("dev-race", "pause") is True
+
+
 def test_sent_marker_still_suppresses_after_a_newer_request():
     ticket = playback_requests.begin("player")
     marker = ma_control.mark_ma_triggered("dev-sent", "pause", ticket)

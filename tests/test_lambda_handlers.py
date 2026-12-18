@@ -249,6 +249,40 @@ def test_pause_superseded_while_waiting_clears_its_echo_marker(monkeypatch):
     assert not ma_control.is_echo_of_ma_command("echo-race", "pause")
 
 
+def test_hardware_pause_wins_over_a_leftover_echo_marker(monkeypatch):
+    device_mapping.set_player_for_device("echo-hw", "player")
+    monkeypatch.setattr(handlers, "_background", lambda target, name: target())
+    monkeypatch.setattr(ma_control, "send_player_command", lambda p, c, **_: True)
+    # A confirmed Pause marker from an earlier voice command is still live.
+    ma_control.mark_ma_triggered("echo-hw", "pause")
+    pending = playback_requests.begin("player")
+
+    invoke(event("PlaybackController.PauseCommandIssued", device="echo-hw"))
+
+    # The button must still invalidate the pending start...
+    assert not playback_requests.current(pending)
+    # ...and its own outbound MA pause keeps its echo suppressed.
+    assert ma_control.is_echo_of_ma_command("echo-hw", "pause") is True
+
+
+def test_deferred_pause_is_dropped_after_a_remap(monkeypatch):
+    device_mapping.set_player_for_device("echo-remap", "old-player")
+    queued = []
+    monkeypatch.setattr(
+        handlers, "_background", lambda target, name: queued.append(target)
+    )
+    sent = []
+    monkeypatch.setattr(
+        ma_control, "send_player_command", lambda p, c, **_: sent.append(p) or True
+    )
+
+    invoke(event("IntentRequest", intent="AMAZON.PauseIntent", device="echo-remap"))
+    device_mapping.set_player_for_device("echo-remap", "new-player")
+    queued[0]()
+
+    assert sent == []
+
+
 def test_hardware_pause_forwards_to_ma(monkeypatch):
     device_mapping.set_player_for_device("echo-button", "player")
     queued = []
