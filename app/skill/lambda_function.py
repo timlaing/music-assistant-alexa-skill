@@ -270,6 +270,7 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
                 # validate=True: play()'s validation speaks the usual
                 # reachability error instead of silently serving a 404 URL.
 
+        _supersede_pending_playback(handler_input)
         return util.play(
             url=url,
             offset=0,
@@ -348,20 +349,24 @@ def _ma_command_worker(device_id, player_id, command, ticket):
     # command reaches it, and that one echo must be suppressed. The marker
     # carries this worker's ticket so a newer request can tell an unsent
     # marker from an echo.
-    marker = ma_control.mark_ma_triggered(device_id, command, ticket)
+    marker = ma_control.mark_ma_triggered(
+        device_id, command, ticket, is_superseded=superseded
+    )
     if ticket is not None and marker is None:
         return  # superseded between the check and the mark
     sent = ma_control.send_player_command(
         player_id,
         command,
         is_superseded=superseded if ticket is not None else None,
+        echo_marker=marker if ticket is not None else None,
     )
     if sent:
         ma_control.confirm_ma_triggered(device_id, command, marker)
-    elif superseded():
-        # A newer request took over while this one waited for the player,
-        # so no echo of this command will arrive.
-        ma_control.clear_ma_triggered(device_id, command, marker)
+        return
+    # Nothing was sent, so no echo of this command will arrive: releasing the
+    # marker keeps it from swallowing the next genuine Pause/Stop.
+    ma_control.clear_ma_triggered(device_id, command, marker)
+    if superseded():
         logger.info(
             "Dropped superseded MA %s for player %s",
             _sanitize_log_value(command),
@@ -407,7 +412,8 @@ def _sync_to_ma_unless_echo(handler_input, command):
     """_sync_to_ma for intent requests, ignoring the echo of our own command.
 
     See ma_control's docstring for why MA echoes the intent back and why that
-    one echo must be suppressed.
+    one echo must be suppressed. Returns True when this request was such an
+    echo, so the caller can skip repeating its Alexa-side action.
     """
     device_id = _device_id_from(handler_input)
     if ma_control.is_echo_of_ma_command(device_id, command):
@@ -416,8 +422,16 @@ def _sync_to_ma_unless_echo(handler_input, command):
             _sanitize_log_value(command),
             _sanitize_log_value(device_id),
         )
-        return
+        return True
     _sync_to_ma(handler_input, command)
+    return False
+
+
+def _supersede_pending_playback(handler_input):
+    """A direct play start cancels deferred pause/stop work for this player."""
+    player_id = device_mapping.get_player_for_device(_device_id_from(handler_input))
+    if player_id:
+        playback_requests.begin(player_id)
 
 
 # How long the launch/play handler waits for MA to push a refreshed stream
@@ -522,7 +536,10 @@ class CancelOrStopIntentHandler(AbstractRequestHandler):
         # type: (HandlerInput) -> Response
         logger.info("In CancelOrStopIntentHandler")
         _ = handler_input.attributes_manager.request_attributes["_"]
-        _sync_to_ma_unless_echo(handler_input, "stop")
+        if _sync_to_ma_unless_echo(handler_input, "stop"):
+            # Echo of our own MA stop: the first request already sent the
+            # Alexa directive, and repeating it could stop newer playback.
+            return handler_input.response_builder.set_should_end_session(True).response
         return util.stop(_(data.STOP_MSG), handler_input.response_builder)
 
 
@@ -541,7 +558,10 @@ class PauseIntentHandler(AbstractRequestHandler):
         if getattr(handler_input.request_envelope, "session", None):
             session_new = bool(handler_input.request_envelope.session.new)
 
-        _sync_to_ma_unless_echo(handler_input, "pause")
+        if _sync_to_ma_unless_echo(handler_input, "pause"):
+            # Echo of our own MA pause: the first request already sent the
+            # Alexa directive, and repeating it could stop newer playback.
+            return handler_input.response_builder.set_should_end_session(True).response
 
         return util.pause(
             text=None,
@@ -597,6 +617,7 @@ class ResumeIntentHandler(AbstractRequestHandler):
 
         offset = util.get_resume_offset(_device_id_from(handler_input), url)
 
+        _supersede_pending_playback(handler_input)
         return util.play(
             url=url,
             offset=offset,
@@ -884,6 +905,7 @@ class PlayCommandHandler(AbstractRequestHandler):
             ).set_should_end_session(True)
             return handler_input.response_builder.response
 
+        _supersede_pending_playback(handler_input)
         return util.play(
             url=url,
             offset=0,

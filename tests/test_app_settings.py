@@ -286,7 +286,7 @@ def test_full_form_boolean_settings_and_request_control_credentials(monkeypatch)
 
     called = []
 
-    async def command(url, token, player, action, is_superseded=None):
+    async def command(url, token, player, action, is_superseded=None, echo_marker=None):
         called.append((url, token, player, action))
         return True
 

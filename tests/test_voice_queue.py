@@ -261,6 +261,19 @@ class VoiceQueueTests(unittest.IsolatedAsyncioTestCase):
             ["One", "One by Metallica", "One", "One by Metallica"],
         )
 
+    async def test_artist_query_uses_full_phrase_when_title_search_fails(self):
+        song = NS(name="One", artists=[NS(name="Metallica")])
+
+        async def search(query, **kwargs):
+            if kwargs["library_only"]:
+                return NS(tracks=[])
+            if query == "One":
+                raise v.MusicAssistantError("provider down")
+            return NS(tracks=[song])
+
+        client = NS(music=NS(search=search))
+        self.assertIs(await v.find_music(client, "One by Metallica", "track"), song)
+
     async def test_find_music_searches_the_library_before_online_providers(self):
         local = NS(name="Song", artists=[NS(name="Artist")])
         client = NS(music=NS(search=AsyncMock(return_value=NS(tracks=[local]))))

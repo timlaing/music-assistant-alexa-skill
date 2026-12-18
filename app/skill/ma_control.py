@@ -49,20 +49,22 @@ _recent_lock = threading.Lock()
 class _EchoMarker:
     """One pending echo suppression, owned by the worker that created it.
 
-    ``ticket`` is the playback generation the unsent command serves. A newer
-    request advances that generation, so the marker must not suppress the
-    newer request's own echo. Once the command is actually sent, the ticket
-    is dropped: its echo must be suppressed whatever happens afterwards.
+    ``ticket`` is the playback generation the command serves. While it has
+    not been sent, a newer request (or a remap) can make that ticket stale,
+    and the marker must then not suppress the newer request's own echo.
+    ``sent`` is set right before the MA call and rolled back if it raises:
+    an echo can only follow an actual call.
     """
 
-    __slots__ = ("expires_at", "ticket")
+    __slots__ = ("expires_at", "ticket", "sent")
 
     def __init__(self, ticket):
         self.expires_at = time.time() + _ECHO_SUPPRESS_SECONDS
         self.ticket = ticket
+        self.sent = False
 
 
-def mark_ma_triggered(device_id, command, ticket=None):
+def mark_ma_triggered(device_id, command, ticket=None, is_superseded=None):
     """Record that we're about to send `command` to MA for device_id.
 
     Call this immediately before send_player_command() for pause/stop/resume,
@@ -74,6 +76,8 @@ def mark_ma_triggered(device_id, command, ticket=None):
     with _recent_lock:
         # Installing and checking must be atomic: a newer request may mark
         # between the caller's check and this call, and its marker must win.
+        if is_superseded is not None and is_superseded():
+            return None
         if ticket is not None and not playback_requests.current(ticket):
             return None
         marker = _EchoMarker(ticket)
@@ -87,7 +91,7 @@ def confirm_ma_triggered(device_id, command, marker):
         return
     with _recent_lock:
         if _recent_ma_triggered.get((device_id, command)) is marker:
-            marker.ticket = None
+            marker.sent = True
 
 
 def clear_ma_triggered(device_id, command, marker):
@@ -112,13 +116,14 @@ def is_echo_of_ma_command(device_id, command):
         marker = _recent_ma_triggered.pop(key, None)
     if marker is None or marker.expires_at < time.time():
         return False
-    if marker.ticket is not None and (
-        not playback_requests.current(marker.ticket)
-        or device_mapping.get_player_for_device(device_id) != marker.ticket[0]
-    ):
-        # The command was never sent: a newer request (or a remap) superseded
-        # it, so this request must be allowed to reach MA instead.
-        return False
+    if not marker.sent and marker.ticket is not None:
+        if (
+            not playback_requests.current(marker.ticket)
+            or device_mapping.get_player_for_device(device_id) != marker.ticket[0]
+        ):
+            # The command was never sent: a newer request (or a remap)
+            # superseded it, so this request must be allowed to reach MA.
+            return False
     return True
 
 
@@ -138,7 +143,27 @@ async def _play_relative_index(client, player_id, offset):
     await client.player_queues.play_index(queue.queue_id, target_index)
 
 
-async def _send_command(server_url, token, player_id, command, is_superseded=None):
+async def _pause_or_stop(action, player_id, superseded, echo_marker):
+    """Run one pause/stop unless superseded, keeping its echo marker honest."""
+    if superseded:
+        return False
+    if echo_marker is not None:
+        # The echo can only follow the actual call, and it may arrive before
+        # the worker confirms the marker: commit it here, after the last
+        # supersession check, and roll back if the call raises.
+        echo_marker.sent = True
+    try:
+        await action(player_id)
+    except Exception:
+        if echo_marker is not None:
+            echo_marker.sent = False
+        raise
+    return True
+
+
+async def _send_command(
+    server_url, token, player_id, command, is_superseded=None, echo_marker=None
+):
     async with (
         aiohttp.ClientSession() as session,
         MusicAssistantClient(server_url, session, token=token) as client,
@@ -154,13 +179,13 @@ async def _send_command(server_url, token, player_id, command, is_superseded=Non
         elif command == "start_over":
             await _play_relative_index(client, player_id, 0)
         elif command == "pause":
-            if superseded:
-                return False
-            await client.players.pause(player_id)
+            return await _pause_or_stop(
+                client.players.pause, player_id, superseded, echo_marker
+            )
         elif command == "stop":
-            if superseded:
-                return False
-            await client.players.stop(player_id)
+            return await _pause_or_stop(
+                client.players.stop, player_id, superseded, echo_marker
+            )
         elif command == "resume":
             # Not players.resume(): the alexa provider only overrides
             # play(), which is what speaks the AMAZON.ResumeIntent
@@ -222,7 +247,7 @@ def list_ma_players():
     return players
 
 
-def send_player_command(player_id, command, is_superseded=None):
+def send_player_command(player_id, command, is_superseded=None, echo_marker=None):
     """Send a command to a Music Assistant player. Returns True on success.
 
     This opens a short-lived connection per call; commands are infrequent
@@ -234,6 +259,9 @@ def send_player_command(player_id, command, is_superseded=None):
     is open, right before the command is sent. A newer request may have
     taken over the player meanwhile, and its playback must not be paused or
     stopped by the older command.
+
+    ``echo_marker`` is the caller's pending echo suppression: it is committed
+    right before pause/stop is sent (and rolled back if that call raises).
     """
     if command not in SUPPORTED_COMMANDS:
         raise ValueError(f"Unsupported MA command: {command}")
@@ -252,7 +280,14 @@ def send_player_command(player_id, command, is_superseded=None):
     try:
         return bool(
             asyncio.run(
-                _send_command(server_url, token, player_id, command, is_superseded)
+                _send_command(
+                    server_url,
+                    token,
+                    player_id,
+                    command,
+                    is_superseded,
+                    echo_marker,
+                )
             )
         )
     except (CannotConnect, ConnectionFailed, InvalidServerVersion) as e:

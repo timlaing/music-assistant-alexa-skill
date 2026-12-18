@@ -236,7 +236,7 @@ def test_pause_superseded_while_waiting_clears_its_echo_marker(monkeypatch):
     device_mapping.set_player_for_device("echo-race", "player")
     monkeypatch.setattr(handlers, "_background", lambda target, name: target())
 
-    def send(player, command, is_superseded=None):
+    def send(player, command, is_superseded=None, echo_marker=None):
         # A newer request wins the player while this command waits.
         playback_requests.begin("player")
         return False
@@ -304,6 +304,45 @@ def test_hardware_pause_forwards_to_ma(monkeypatch):
     assert [name for _, name in queued] == ["ma-pause"]
     queued[0][0]()
     assert sent == [("player", "pause")]
+
+
+@pytest.mark.parametrize("intent", ["AMAZON.PauseIntent", "AMAZON.StopIntent"])
+def test_echoed_pause_or_stop_repeats_no_alexa_directive(monkeypatch, intent):
+    device_mapping.set_player_for_device("echo-echo", "player")
+    monkeypatch.setattr(handlers, "_background", lambda target, name: target())
+    monkeypatch.setattr(ma_control, "send_player_command", lambda p, c, **_: True)
+
+    first = invoke(event("IntentRequest", intent=intent, device="echo-echo"))
+    assert _directive_types(first) == ["AudioPlayer.Stop"]
+
+    echo = invoke(event("IntentRequest", intent=intent, device="echo-echo"))
+
+    assert _directive_types(echo) == []
+    assert echo["shouldEndSession"] is True
+
+
+def test_hardware_play_supersedes_deferred_commands():
+    device_mapping.set_player_for_device("echo-play", "player")
+    push_stream()
+    pending = playback_requests.begin("player")
+    invoke(event("PlaybackController.PlayCommandIssued", device="echo-play"))
+    assert not playback_requests.current(pending)
+
+
+def test_launch_supersedes_deferred_commands():
+    device_mapping.set_player_for_device("echo-launch", "player")
+    push_stream()
+    pending = playback_requests.begin("player")
+    invoke(event("LaunchRequest", device="echo-launch"))
+    assert not playback_requests.current(pending)
+
+
+def test_resume_fallback_supersedes_deferred_commands():
+    device_mapping.set_player_for_device("echo-resume", "player")
+    push_stream()
+    pending = playback_requests.begin("player")
+    invoke(event("IntentRequest", intent="AMAZON.ResumeIntent", device="echo-resume"))
+    assert not playback_requests.current(pending)
 
 
 def test_pause_intent_new_apl_session_renders_document(monkeypatch):

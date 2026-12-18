@@ -115,7 +115,7 @@ def test_send_player_command_success(monkeypatch):
     sent = AsyncMock()
     monkeypatch.setattr(ma_control, "_send_command", sent)
     assert ma_control.send_player_command("player", "next") is True
-    sent.assert_awaited_once_with("http://ma:8095", None, "player", "next", None)
+    sent.assert_awaited_once_with("http://ma:8095", None, "player", "next", None, None)
 
 
 @pytest.mark.parametrize(
@@ -150,6 +150,49 @@ def test_play_relative_index_requires_active_track():
     second = ma_control._play_relative_index(client, "player", -1)
     with pytest.raises(ValueError, match="No active queue"):
         asyncio.run(second)
+
+
+@pytest.mark.parametrize("command", ["pause", "stop"])
+def test_pause_or_stop_commits_its_marker_before_the_call(monkeypatch, command):
+    client = SimpleNamespace(
+        players=SimpleNamespace(pause=AsyncMock(), stop=AsyncMock())
+    )
+    monkeypatch.setattr(
+        ma_control, "MusicAssistantClient", _fake_client_context(client)
+    )
+    ticket = playback_requests.begin("player")
+    marker = ma_control.mark_ma_triggered("dev-commit", command, ticket)
+
+    async def action(player):
+        # The echo can arrive before send_player_command returns, so the
+        # marker must already suppress it while the call is in flight.
+        assert marker.sent is True
+        assert ma_control.is_echo_of_ma_command("dev-commit", command) is True
+
+    getattr(client.players, command).side_effect = action
+    assert asyncio.run(
+        ma_control._send_command(
+            "http://ma:8095", "tok", "player", command, None, marker
+        )
+    )
+
+
+def test_failed_pause_rolls_back_its_marker(monkeypatch):
+    client = SimpleNamespace(
+        players=SimpleNamespace(pause=AsyncMock(side_effect=RuntimeError("boom")))
+    )
+    monkeypatch.setattr(
+        ma_control, "MusicAssistantClient", _fake_client_context(client)
+    )
+    ticket = playback_requests.begin("player")
+    marker = ma_control.mark_ma_triggered("dev-rollback", "pause", ticket)
+    with pytest.raises(RuntimeError):
+        asyncio.run(
+            ma_control._send_command(
+                "http://ma:8095", "tok", "player", "pause", None, marker
+            )
+        )
+    assert marker.sent is False
 
 
 @pytest.mark.parametrize("command", ["pause", "stop"])
@@ -218,7 +261,9 @@ def test_superseded_check_is_forwarded_to_the_command(monkeypatch):
     monkeypatch.setattr(ma_control, "_send_command", sent)
     check = lambda: True  # noqa: E731 - identity is what is forwarded
     assert ma_control.send_player_command("player", "pause", is_superseded=check)
-    sent.assert_awaited_once_with("http://ma:8095", None, "player", "pause", check)
+    sent.assert_awaited_once_with(
+        "http://ma:8095", None, "player", "pause", check, None
+    )
 
 
 def test_superseded_command_is_not_sent_after_a_lock_timeout(monkeypatch):

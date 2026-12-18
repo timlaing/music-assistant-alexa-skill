@@ -152,6 +152,28 @@ def best_match(candidates, query, title, artist):
     return min(matches, key=lambda item: normalized(item.name) != normalized(title))
 
 
+async def search_scope(client, searches, kind, library_only):
+    """All candidates for one scope, plus a failed query to report later.
+
+    A library failure propagates: it is not the same as an empty library.
+    In the provider pass a supplementary query may fail after another one
+    already found what we need, so its error is only raised when nothing
+    matched.
+    """
+    candidates = []
+    error = None
+    for search in searches:
+        try:
+            candidates.extend(
+                await search_music(client, search, kind, library_only=library_only)
+            )
+        except Exception as exc:
+            if library_only:
+                raise
+            error = error or exc
+    return candidates, error
+
+
 async def find_music(client, query, kind):
     title, artist = (
         title_and_artist(query) if kind in ("track", "album") else (query, None)
@@ -165,17 +187,15 @@ async def find_music(client, query, kind):
     # from timing out. Only fall back to the full provider search when the
     # library has no match.
     for library_only in (True, False):
-        candidates = []
         # Gather every query form for this scope before choosing: the title
         # search can return a same-named track by the parsed artist while the
         # exact phrase (Stand by Me) only appears for the full query.
-        for search in searches:
-            candidates.extend(
-                await search_music(client, search, kind, library_only=library_only)
-            )
+        candidates, error = await search_scope(client, searches, kind, library_only)
         match = best_match(candidates, query, title, artist)
         if match is not None:
             return match
+        if error is not None:
+            raise error
     raise ValueError(
         "I could not find that " + kind + (" by that artist." if artist else ".")
     )
