@@ -107,6 +107,44 @@ def test_session_ended_returns_empty_response():
     assert response == {}
 
 
+def _session_end_warnings(caplog):
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "skill.lambda_function"
+        and record.levelno == logging.WARNING
+        and record.getMessage().startswith("Session ended:")
+    ]
+
+
+def test_session_ended_logs_reason_and_error(caplog):
+    with caplog.at_level(logging.WARNING, logger="lambda_function"):
+        invoke(
+            event(
+                "SessionEndedRequest",
+                reason="ERROR",
+                error={"type": "INVALID_RESPONSE", "message": "Invalid URL"},
+            )
+        )
+    warnings = _session_end_warnings(caplog)
+    assert any("reason=ERROR" in message for message in warnings)
+    assert any("error=" in message and "Invalid URL" in message for message in warnings)
+
+
+def test_session_ended_without_reason_or_error_logs_no_warning(caplog):
+    with caplog.at_level(logging.WARNING, logger="lambda_function"):
+        invoke(event("SessionEndedRequest"))
+    assert _session_end_warnings(caplog) == []
+
+
+def test_skill_event_without_reason_or_error_logs_no_warning(caplog):
+    # AlexaSkillEvent requests have no reason/error fields: the handler must
+    # not trip over them.
+    with caplog.at_level(logging.WARNING, logger="lambda_function"):
+        invoke(event("AlexaSkillEvent.SkillEnabled"))
+    assert _session_end_warnings(caplog) == []
+
+
 def test_apl_only_device_is_not_supported():
     response = invoke(
         event(

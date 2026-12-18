@@ -207,6 +207,21 @@ class SkillEventHandler(AbstractRequestHandler):
     def handle(self, handler_input):
         # type: (HandlerInput) -> Response
         logger.info("In SkillEventHandler")
+        # A response Alexa rejects (e.g. a Play with an invalid URL) only
+        # shows up here: the Echo just says there was a problem with the
+        # skill's response. Log the request's reason/error when present so
+        # the actual cause is diagnosable.
+        request = handler_input.request_envelope.request
+        reason = getattr(request, "reason", None)
+        error = getattr(request, "error", None)
+        if reason:
+            # SessionEndedReason is an enum; log its bare value (e.g. ERROR).
+            logger.warning(
+                "Session ended: reason=%s",
+                _sanitize_log_value(getattr(reason, "value", reason)),
+            )
+        if error:
+            logger.warning("Session ended: error=%s", _sanitize_log_value(error))
         return handler_input.response_builder.response
 
 
