@@ -116,14 +116,17 @@ def is_echo_of_ma_command(device_id, command):
         marker = _recent_ma_triggered.pop(key, None)
     if marker is None or marker.expires_at < time.time():
         return False
-    if not marker.sent and marker.ticket is not None:
-        if (
+    if (
+        not marker.sent
+        and marker.ticket is not None
+        and (
             not playback_requests.current(marker.ticket)
             or device_mapping.get_player_for_device(device_id) != marker.ticket[0]
-        ):
-            # The command was never sent: a newer request (or a remap)
-            # superseded it, so this request must be allowed to reach MA.
-            return False
+        )
+    ):
+        # The command was never sent: a newer request (or a remap) superseded
+        # it, so this request must be allowed to reach MA.
+        return False
     return True
 
 
@@ -150,14 +153,13 @@ async def _pause_or_stop(action, player_id, superseded, echo_marker):
     if echo_marker is not None:
         # The echo can only follow the actual call, and it may arrive before
         # the worker confirms the marker: commit it here, after the last
-        # supersession check, and roll back if the call raises.
+        # supersession check. The suppression window starts at the call, not
+        # at marker creation, since connecting can take a while.
+        echo_marker.expires_at = time.time() + _ECHO_SUPPRESS_SECONDS
         echo_marker.sent = True
-    try:
-        await action(player_id)
-    except Exception:
-        if echo_marker is not None:
-            echo_marker.sent = False
-        raise
+    # A failure here is ambiguous (the command may have reached MA), so the
+    # marker is deliberately left committed; the worker lets it expire.
+    await action(player_id)
     return True
 
 

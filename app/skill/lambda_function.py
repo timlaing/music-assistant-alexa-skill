@@ -363,6 +363,15 @@ def _ma_command_worker(device_id, player_id, command, ticket):
     if sent:
         ma_control.confirm_ma_triggered(device_id, command, marker)
         return
+    if marker is not None and marker.sent:
+        # The call may have reached MA before failing: keep the marker so a
+        # possible echo is still suppressed; it expires on its own.
+        logger.warning(
+            "Uncertain MA %s for player %s; keeping its echo marker",
+            _sanitize_log_value(command),
+            _sanitize_log_value(player_id),
+        )
+        return
     # Nothing was sent, so no echo of this command will arrive: releasing the
     # marker keeps it from swallowing the next genuine Pause/Stop.
     ma_control.clear_ma_triggered(device_id, command, marker)
@@ -412,8 +421,9 @@ def _sync_to_ma_unless_echo(handler_input, command):
     """_sync_to_ma for intent requests, ignoring the echo of our own command.
 
     See ma_control's docstring for why MA echoes the intent back and why that
-    one echo must be suppressed. Returns True when this request was such an
-    echo, so the caller can skip repeating its Alexa-side action.
+    one echo must be suppressed. The Alexa-side action is not skipped: the
+    echo is indistinguishable from a genuine user request, and ignoring a real
+    Pause/Stop is worse than a redundant directive for the echo.
     """
     device_id = _device_id_from(handler_input)
     if ma_control.is_echo_of_ma_command(device_id, command):
@@ -422,9 +432,8 @@ def _sync_to_ma_unless_echo(handler_input, command):
             _sanitize_log_value(command),
             _sanitize_log_value(device_id),
         )
-        return True
+        return
     _sync_to_ma(handler_input, command)
-    return False
 
 
 def _supersede_pending_playback(handler_input):
@@ -536,10 +545,7 @@ class CancelOrStopIntentHandler(AbstractRequestHandler):
         # type: (HandlerInput) -> Response
         logger.info("In CancelOrStopIntentHandler")
         _ = handler_input.attributes_manager.request_attributes["_"]
-        if _sync_to_ma_unless_echo(handler_input, "stop"):
-            # Echo of our own MA stop: the first request already sent the
-            # Alexa directive, and repeating it could stop newer playback.
-            return handler_input.response_builder.set_should_end_session(True).response
+        _sync_to_ma_unless_echo(handler_input, "stop")
         return util.stop(_(data.STOP_MSG), handler_input.response_builder)
 
 
@@ -558,10 +564,7 @@ class PauseIntentHandler(AbstractRequestHandler):
         if getattr(handler_input.request_envelope, "session", None):
             session_new = bool(handler_input.request_envelope.session.new)
 
-        if _sync_to_ma_unless_echo(handler_input, "pause"):
-            # Echo of our own MA pause: the first request already sent the
-            # Alexa directive, and repeating it could stop newer playback.
-            return handler_input.response_builder.set_should_end_session(True).response
+        _sync_to_ma_unless_echo(handler_input, "pause")
 
         return util.pause(
             text=None,

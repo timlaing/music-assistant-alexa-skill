@@ -177,7 +177,7 @@ def test_pause_or_stop_commits_its_marker_before_the_call(monkeypatch, command):
     )
 
 
-def test_failed_pause_rolls_back_its_marker(monkeypatch):
+def test_failed_pause_keeps_its_marker_for_a_possible_echo(monkeypatch):
     client = SimpleNamespace(
         players=SimpleNamespace(pause=AsyncMock(side_effect=RuntimeError("boom")))
     )
@@ -185,14 +185,15 @@ def test_failed_pause_rolls_back_its_marker(monkeypatch):
         ma_control, "MusicAssistantClient", _fake_client_context(client)
     )
     ticket = playback_requests.begin("player")
-    marker = ma_control.mark_ma_triggered("dev-rollback", "pause", ticket)
+    marker = ma_control.mark_ma_triggered("dev-uncertain", "pause", ticket)
     with pytest.raises(RuntimeError):
         asyncio.run(
             ma_control._send_command(
                 "http://ma:8095", "tok", "player", "pause", None, marker
             )
         )
-    assert marker.sent is False
+    # The command may have reached MA before the error: keep suppressing.
+    assert marker.sent is True
 
 
 @pytest.mark.parametrize("command", ["pause", "stop"])

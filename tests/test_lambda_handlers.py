@@ -306,21 +306,6 @@ def test_hardware_pause_forwards_to_ma(monkeypatch):
     assert sent == [("player", "pause")]
 
 
-@pytest.mark.parametrize("intent", ["AMAZON.PauseIntent", "AMAZON.StopIntent"])
-def test_echoed_pause_or_stop_repeats_no_alexa_directive(monkeypatch, intent):
-    device_mapping.set_player_for_device("echo-echo", "player")
-    monkeypatch.setattr(handlers, "_background", lambda target, name: target())
-    monkeypatch.setattr(ma_control, "send_player_command", lambda p, c, **_: True)
-
-    first = invoke(event("IntentRequest", intent=intent, device="echo-echo"))
-    assert _directive_types(first) == ["AudioPlayer.Stop"]
-
-    echo = invoke(event("IntentRequest", intent=intent, device="echo-echo"))
-
-    assert _directive_types(echo) == []
-    assert echo["shouldEndSession"] is True
-
-
 def test_hardware_play_supersedes_deferred_commands():
     device_mapping.set_player_for_device("echo-play", "player")
     push_stream()
