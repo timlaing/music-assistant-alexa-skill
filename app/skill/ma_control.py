@@ -198,9 +198,7 @@ def send_player_command(player_id, command, is_superseded=None):
     locked = lock.acquire(timeout=COMMAND_LOCK_WAIT)
     try:
         if is_superseded is not None and is_superseded():
-            logger.info(
-                "Dropping superseded %s command for player %s", command, player_id
-            )
+            # The caller logs the drop with sanitized values.
             return False
         asyncio.run(_send_command(server_url, token, player_id, command))
         return True
