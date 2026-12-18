@@ -166,13 +166,16 @@ async def find_music(client, query, kind):
     # library has no match.
     for library_only in (True, False):
         candidates = []
+        # Gather every query form for this scope before choosing: the title
+        # search can return a same-named track by the parsed artist while the
+        # exact phrase (Stand by Me) only appears for the full query.
         for search in searches:
             candidates.extend(
                 await search_music(client, search, kind, library_only=library_only)
             )
-            match = best_match(candidates, query, title, artist)
-            if match is not None:
-                return match
+        match = best_match(candidates, query, title, artist)
+        if match is not None:
+            return match
     raise ValueError(
         "I could not find that " + kind + (" by that artist." if artist else ".")
     )

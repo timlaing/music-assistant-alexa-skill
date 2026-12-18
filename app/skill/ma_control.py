@@ -46,19 +46,57 @@ _recent_ma_triggered = {}
 _recent_lock = threading.Lock()
 
 
-def mark_ma_triggered(device_id, command):
+class _EchoMarker:
+    """One pending echo suppression, owned by the worker that created it.
+
+    ``ticket`` is the playback generation the unsent command serves. A newer
+    request advances that generation, so the marker must not suppress the
+    newer request's own echo. Once the command is actually sent, the ticket
+    is dropped: its echo must be suppressed whatever happens afterwards.
+    """
+
+    __slots__ = ("expires_at", "ticket")
+
+    def __init__(self, ticket):
+        self.expires_at = time.time() + _ECHO_SUPPRESS_SECONDS
+        self.ticket = ticket
+
+
+def mark_ma_triggered(device_id, command, ticket=None):
     """Record that we're about to send `command` to MA for device_id.
 
     Call this immediately before send_player_command() for pause/stop/resume,
     so the intent MA's alexa provider echoes back gets recognized and not
-    re-forwarded to MA again.
+    re-forwarded to MA again. Returns the marker for confirm/clear calls.
     """
     if not device_id:
+        return None
+    marker = _EchoMarker(ticket)
+    with _recent_lock:
+        _recent_ma_triggered[(device_id, command)] = marker
+    return marker
+
+
+def confirm_ma_triggered(device_id, command, marker):
+    """The command was sent: keep suppressing its echo, whatever comes later."""
+    if not device_id or marker is None:
         return
     with _recent_lock:
-        _recent_ma_triggered[(device_id, command)] = (
-            time.time() + _ECHO_SUPPRESS_SECONDS
-        )
+        if _recent_ma_triggered.get((device_id, command)) is marker:
+            marker.ticket = None
+
+
+def clear_ma_triggered(device_id, command, marker):
+    """Drop a marker for a command that was never sent (superseded meanwhile).
+
+    Only the marker owned by this worker is removed; a newer worker may have
+    replaced it in the meantime.
+    """
+    if not device_id or marker is None:
+        return
+    with _recent_lock:
+        if _recent_ma_triggered.get((device_id, command)) is marker:
+            del _recent_ma_triggered[(device_id, command)]
 
 
 def is_echo_of_ma_command(device_id, command):
@@ -67,16 +105,14 @@ def is_echo_of_ma_command(device_id, command):
         return False
     key = (device_id, command)
     with _recent_lock:
-        expires_at = _recent_ma_triggered.pop(key, None)
-    return expires_at is not None and expires_at >= time.time()
-
-
-def clear_ma_triggered(device_id, command):
-    """Drop a marker for a command that was never sent (superseded meanwhile)."""
-    if not device_id:
-        return
-    with _recent_lock:
-        _recent_ma_triggered.pop((device_id, command), None)
+        marker = _recent_ma_triggered.pop(key, None)
+    if marker is None or marker.expires_at < time.time():
+        return False
+    if marker.ticket is not None and not playback_requests.current(marker.ticket):
+        # The command was never sent: a newer request superseded it while it
+        # waited, so this request must be allowed to reach MA instead.
+        return False
+    return True
 
 
 async def _play_relative_index(client, player_id, offset):
@@ -95,11 +131,15 @@ async def _play_relative_index(client, player_id, offset):
     await client.player_queues.play_index(queue.queue_id, target_index)
 
 
-async def _send_command(server_url, token, player_id, command):
+async def _send_command(server_url, token, player_id, command, is_superseded=None):
     async with (
         aiohttp.ClientSession() as session,
         MusicAssistantClient(server_url, session, token=token) as client,
     ):
+        # Last check right before the pause/stop reaches MA: opening the
+        # connection takes time, and a newer request may have started
+        # playback meanwhile. Returns False when the command was dropped.
+        superseded = is_superseded is not None and is_superseded()
         if command == "next":
             await client.players.next_track(player_id)
         elif command == "previous":
@@ -107,8 +147,12 @@ async def _send_command(server_url, token, player_id, command):
         elif command == "start_over":
             await _play_relative_index(client, player_id, 0)
         elif command == "pause":
+            if superseded:
+                return False
             await client.players.pause(player_id)
         elif command == "stop":
+            if superseded:
+                return False
             await client.players.stop(player_id)
         elif command == "resume":
             # Not players.resume(): the alexa provider only overrides
@@ -117,6 +161,7 @@ async def _send_command(server_url, token, player_id, command):
             await client.players.play(player_id)
         else:
             raise ValueError(f"Unsupported MA command: {command}")
+        return True
 
 
 # The /devices page lists MA's players by display name, but only the player id
@@ -176,11 +221,12 @@ def send_player_command(player_id, command, is_superseded=None):
     This opens a short-lived connection per call; commands are infrequent
     (voice-triggered), so the connection overhead is not a concern here.
 
-    ``is_superseded`` is an optional callable checked once the player's write
-    lock has been settled (waited for or timed out) and right before the
-    command is sent: a newer request may have taken over the player while
-    this one waited, and its playback must not be paused or stopped by the
-    older command.
+    ``is_superseded`` is an optional callable passed down to the pause/stop
+    call: it is checked after the player's write lock has been settled
+    (waited for or timed out) and again once the Music Assistant connection
+    is open, right before the command is sent. A newer request may have
+    taken over the player meanwhile, and its playback must not be paused or
+    stopped by the older command.
     """
     if command not in SUPPORTED_COMMANDS:
         raise ValueError(f"Unsupported MA command: {command}")
@@ -197,11 +243,11 @@ def send_player_command(player_id, command, is_superseded=None):
     # 8 s for the answer; the command has superseded that start, so go ahead.
     locked = lock.acquire(timeout=COMMAND_LOCK_WAIT)
     try:
-        if is_superseded is not None and is_superseded():
-            # The caller logs the drop with sanitized values.
-            return False
-        asyncio.run(_send_command(server_url, token, player_id, command))
-        return True
+        return bool(
+            asyncio.run(
+                _send_command(server_url, token, player_id, command, is_superseded)
+            )
+        )
     except (CannotConnect, ConnectionFailed, InvalidServerVersion) as e:
         logger.exception(
             "Could not connect to Music Assistant at %s: %s", server_url, e

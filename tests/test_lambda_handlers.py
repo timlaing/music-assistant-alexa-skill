@@ -249,6 +249,29 @@ def test_pause_superseded_while_waiting_clears_its_echo_marker(monkeypatch):
     assert not ma_control.is_echo_of_ma_command("echo-race", "pause")
 
 
+def test_hardware_pause_forwards_to_ma(monkeypatch):
+    device_mapping.set_player_for_device("echo-button", "player")
+    queued = []
+    monkeypatch.setattr(
+        handlers, "_background", lambda target, name: queued.append((target, name))
+    )
+    sent = []
+    monkeypatch.setattr(
+        ma_control,
+        "send_player_command",
+        lambda p, c, **_: sent.append((p, c)) or True,
+    )
+
+    response = invoke(
+        event("PlaybackController.PauseCommandIssued", device="echo-button")
+    )
+
+    assert _directive_types(response) == ["AudioPlayer.Stop"]
+    assert [name for _, name in queued] == ["ma-pause"]
+    queued[0][0]()
+    assert sent == [("player", "pause")]
+
+
 def test_pause_intent_new_apl_session_renders_document(monkeypatch):
     monkeypatch.setenv("ENABLE_APL", "true")
     push_stream()

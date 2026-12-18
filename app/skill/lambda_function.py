@@ -366,19 +366,22 @@ def _sync_to_ma_unless_echo(handler_input, command):
         if superseded():
             return
         # Mark first: MA's alexa provider echoes the intent back only after
-        # the command reaches it, and that one echo must be suppressed.
-        ma_control.mark_ma_triggered(device_id, command)
+        # the command reaches it, and that one echo must be suppressed. The
+        # marker carries this worker's ticket so a newer request can tell an
+        # unsent marker from an echo.
+        marker = ma_control.mark_ma_triggered(device_id, command, ticket)
         sent = ma_control.send_player_command(
             player_id,
             command,
             is_superseded=superseded if ticket is not None else None,
         )
         if sent:
+            ma_control.confirm_ma_triggered(device_id, command, marker)
             return
         if superseded():
             # A newer request took over while this one waited for the
             # player, so no echo of this command will arrive.
-            ma_control.clear_ma_triggered(device_id, command)
+            ma_control.clear_ma_triggered(device_id, command, marker)
             logger.info(
                 "Dropped superseded MA %s for player %s",
                 _sanitize_log_value(command),
@@ -922,10 +925,11 @@ class PauseCommandHandler(AbstractRequestHandler):
     def handle(self, handler_input):
         # type: (HandlerInput) -> Response
         logger.info("In PauseCommandHandler")
-        player_id = device_mapping.get_player_for_device(_device_id_from(handler_input))
-        if player_id:
-            # A start still pending after a spoken answer must not override the button.
-            playback_requests.begin(player_id)
+        # A start still pending after a spoken answer must not override the
+        # button, and the pause has to reach the mapped MA player too: an
+        # outstanding voice pause is superseded here, so it can no longer
+        # deliver its own command.
+        _sync_to_ma_unless_echo(handler_input, "pause")
         return util.stop(text=None, response_builder=handler_input.response_builder)
 
 
