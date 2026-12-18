@@ -423,13 +423,19 @@ def health():
     return jsonify({"status": "ok"})
 
 
+def _dev_server_host():
+    """Host for the Flask dev server: $HOST when set, else all interfaces."""
+    return os.environ.get("HOST", "0.0.0.0")
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
     # Respect FLASK_DEBUG (1 enables debug mode) and FLASK_RELOADER (1 enables reloader)
     flask_debug = os.environ.get("FLASK_DEBUG", "0") == "1"
-    if flask_debug:
-        use_reloader = os.environ.get("FLASK_RELOADER", "0") == "1"
-        app.run(debug=True, use_reloader=use_reloader, host="0.0.0.0", port=port)
-    else:
-        # Production/dev host mode: don't use the reloader to avoid transient restarts
-        app.run(debug=False, host="0.0.0.0", port=port)
+    use_reloader = flask_debug and os.environ.get("FLASK_RELOADER", "0") == "1"
+    app.run(
+        debug=flask_debug,
+        use_reloader=use_reloader,
+        host=_dev_server_host(),
+        port=port,
+    )
