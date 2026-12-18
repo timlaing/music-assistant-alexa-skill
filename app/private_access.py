@@ -112,12 +112,6 @@ def _migration_lock():
 def check_private_access():
     if request.path != "/" or request.method != "POST":
         return None
-    if request.headers.get("X-Simulator-Bypass") or request.headers.get(
-        "X-Simulator-Signature"
-    ):
-        # The simulator has no skill ID; invoke_skill() only lets it through
-        # with the app's username and password.
-        return None
     expected_skill = get_allowed_skill_id()
     if not expected_skill:
         return Response("Complete skill deployment in the setup wizard first", 503)

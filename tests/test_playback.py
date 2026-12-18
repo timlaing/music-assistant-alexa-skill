@@ -381,15 +381,6 @@ def test_ma_command_echo_expires(monkeypatch):
     assert not ma_control.is_echo_of_ma_command("echo", "stop")
 
 
-@pytest.mark.parametrize("header", ["X-Simulator-Bypass", "X-Simulator-Signature"])
-def test_simulator_bypass_requires_api_auth(client, header):
-    push(client)
-    assert client.post("/", json=event(), headers={header: "true"}).status_code == 403
-    response = client.post("/", json=event(), headers={**AUTH, header: "true"})
-    assert response.status_code == 200
-    assert response.json["response"]["directives"][0]["type"] == "AudioPlayer.Play"
-
-
 def test_apl_preserves_provider_artwork_on_render_and_refresh(client, monkeypatch):
     from ask_sdk_core.response_helper import ResponseFactory
 
