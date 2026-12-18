@@ -100,6 +100,26 @@ def test_url_validation_and_unicode():
             public_base(value)
 
 
+def test_stream_url_encoding_for_alexa():
+    # Music Assistant puts the player name in the stream path and query.
+    source = (
+        "http://ma.local:8097/flow/John's Echo/track one.mp3"
+        "?title=John's Echo&token=a+b c"
+    )
+    assert rewrite_url(source, "streams.example.com") == (
+        "https://streams.example.com/flow/John%27s%20Echo/track%20one.mp3"
+        "?title=John%27s%20Echo&token=a%2Bb%20c"
+    )
+
+
+def test_already_encoded_stream_url_is_not_double_encoded():
+    source = "http://ma.local:8097/flow/John%27s%20Echo.mp3?token=a%2Fb%20c&name=%C3%9C"
+    assert rewrite_url(source, "streams.example.com") == (
+        "https://streams.example.com/flow/John%27s%20Echo.mp3"
+        "?token=a%2Fb%20c&name=%C3%9C"
+    )
+
+
 def test_auth_health_and_idle_status(client):
     assert client.get("/health").json == {"status": "ok"}
     assert client.get("/ma/latest-url").status_code == 401

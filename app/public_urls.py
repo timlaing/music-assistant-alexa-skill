@@ -39,12 +39,15 @@ def rewrite_url(url, base):
         and (path == prefix or path.startswith(prefix + "/"))
     ):
         path = prefix + "/" + path.lstrip("/")
+    # Encode only after the host rewrite: Alexa rejects Play URLs containing
+    # e.g. a raw apostrophe, and Music Assistant puts the player name in the
+    # stream path. '%' stays safe so already-encoded sequences survive.
     return urlunsplit(
         (
             target.scheme,
             target.netloc,
-            quote(path, safe="/:%@!$&'()*+,;=-._~"),
-            source.query,
+            quote(path, safe="/%:@"),
+            quote(source.query, safe="=&%"),
             source.fragment,
         )
     )
