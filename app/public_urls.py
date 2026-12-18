@@ -32,7 +32,10 @@ def rewrite_url(url, base):
     if source.scheme not in ("http", "https") or not source.hostname:
         raise ValueError("Expected an HTTP or HTTPS source URL")
     target = urlsplit(public_base(base)) if base else source
-    prefix = target.path.rstrip("/") if base else ""
+    # Compare against the prefix in its encoded form: stored URLs have already
+    # been through quote() below, so a raw '/music+room' would not match the
+    # stored '/music%2Broom/...' and the prefix would be added a second time.
+    prefix = quote(target.path.rstrip("/"), safe="/%:@") if base else ""
     path = source.path
     if prefix and not (
         source.netloc == target.netloc

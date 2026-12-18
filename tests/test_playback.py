@@ -112,6 +112,17 @@ def test_stream_url_encoding_for_alexa():
     )
 
 
+@pytest.mark.parametrize(
+    ("base_path", "encoded"),
+    [("music+room", "music%2Broom"), ("music room", "music%20room")],
+)
+def test_prefix_with_special_characters_is_not_added_twice(base_path, encoded):
+    base = f"streams.example.com/{base_path}"
+    first = rewrite_url("http://ma.local:8097/flow/a.mp3", base)
+    assert first == f"https://streams.example.com/{encoded}/flow/a.mp3"
+    assert rewrite_url(first, base) == first
+
+
 def test_already_encoded_stream_url_is_not_double_encoded():
     source = "http://ma.local:8097/flow/John%27s%20Echo.mp3?token=a%2Fb%20c&name=%C3%9C"
     assert rewrite_url(source, "streams.example.com") == (
