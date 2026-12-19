@@ -100,6 +100,65 @@ def test_url_validation_and_unicode():
             public_base(value)
 
 
+def test_stream_url_encoding_for_alexa():
+    # Music Assistant puts the player name in the stream path and query.
+    source = (
+        "http://ma.local:8097/flow/John's Echo/track one.mp3"
+        "?title=John's Echo&token=a+b c"
+    )
+    assert rewrite_url(source, "streams.example.com") == (
+        "https://streams.example.com/flow/John%27s%20Echo/track%20one.mp3"
+        "?title=John%27s%20Echo&token=a%2Bb%20c"
+    )
+
+
+@pytest.mark.parametrize(
+    ("base_path", "encoded"),
+    [("music+room", "music%2Broom"), ("music room", "music%20room")],
+)
+def test_prefix_with_special_characters_is_not_added_twice(base_path, encoded):
+    base = f"streams.example.com/{base_path}"
+    first = rewrite_url("http://ma.local:8097/flow/a.mp3", base)
+    assert first == f"https://streams.example.com/{encoded}/flow/a.mp3"
+    assert rewrite_url(first, base) == first
+
+
+@pytest.mark.parametrize(
+    ("base_path", "encoded"),
+    [("music+room", "music%2Broom"), ("music room", "music%20room")],
+)
+def test_raw_source_path_matches_encoded_prefix(base_path, encoded):
+    base = f"streams.example.com/{base_path}"
+    source = f"https://streams.example.com/{base_path}/flow/a.mp3"
+    expected = f"https://streams.example.com/{encoded}/flow/a.mp3"
+    assert rewrite_url(source, base) == expected
+    assert rewrite_url(expected, base) == expected
+
+
+def test_literal_percent_signs_are_encoded():
+    source = "http://ma.local:8097/flow/100% done.mp3?title=100% done&token=a%2Fb"
+    assert rewrite_url(source, "streams.example.com") == (
+        "https://streams.example.com/flow/100%25%20done.mp3"
+        "?title=100%25%20done&token=a%2Fb"
+    )
+
+
+def test_rewrite_url_is_idempotent():
+    base = "streams.example.com/music+room"
+    rewritten = rewrite_url(
+        "http://ma.local:8097/flow/John's Echo/100% done.mp3?title=100% done", base
+    )
+    assert rewrite_url(rewritten, base) == rewritten
+
+
+def test_already_encoded_stream_url_is_not_double_encoded():
+    source = "http://ma.local:8097/flow/John%27s%20Echo.mp3?token=a%2Fb%20c&name=%C3%9C"
+    assert rewrite_url(source, "streams.example.com") == (
+        "https://streams.example.com/flow/John%27s%20Echo.mp3"
+        "?token=a%2Fb%20c&name=%C3%9C"
+    )
+
+
 def test_auth_health_and_idle_status(client):
     assert client.get("/health").json == {"status": "ok"}
     assert client.get("/ma/latest-url").status_code == 401
