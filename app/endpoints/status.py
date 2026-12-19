@@ -1030,7 +1030,7 @@ def _check_host_start(max_nodes=10):
                 {
                     "error": "connection_error",
                     "endpoint": ep,
-                    "detail": f"Cannot reach check-host.net: {e}",
+                    "detail": "Cannot reach check-host.net",
                 }
             )
         except requests.exceptions.HTTPError as e:
@@ -1039,12 +1039,18 @@ def _check_host_start(max_nodes=10):
                 {
                     "error": "http_error",
                     "endpoint": ep,
-                    "detail": f"check-host.net returned HTTP {e.response.status_code}",
+                    "detail": "check-host.net returned an HTTP error",
                 }
             )
         except Exception as e:
             _log.warning("check-host.net start failed for %s: %s", ep, e)
-            results.append({"error": "unknown", "endpoint": ep, "detail": str(e)})
+            results.append(
+                {
+                    "error": "unknown",
+                    "endpoint": ep,
+                    "detail": "Unexpected error contacting check-host.net",
+                }
+            )
     return results
 
 
@@ -1067,17 +1073,23 @@ def _check_host_result(request_id, endpoint=None):
     except requests.exceptions.Timeout:
         return {"error": "timeout", "detail": "Polling check-host.net timed out"}
     except requests.exceptions.ConnectionError as e:
+        _log.warning("check-host.net connection error: %s", e)
         return {
             "error": "connection_error",
-            "detail": f"Cannot reach check-host.net: {e}",
+            "detail": "Cannot reach check-host.net",
         }
     except requests.exceptions.HTTPError as e:
+        _log.warning("check-host.net HTTP error: %s", e)
         return {
             "error": "http_error",
-            "detail": f"check-host.net returned HTTP {e.response.status_code}",
+            "detail": "check-host.net returned an HTTP error",
         }
     except Exception as e:
-        return {"error": "unknown", "detail": str(e)}
+        _log.warning("check-host.net result failed: %s", e)
+        return {
+            "error": "unknown",
+            "detail": "Unexpected error contacting check-host.net",
+        }
 
 
 def _parse_check_host_result(raw):

@@ -5,7 +5,9 @@ git or filesystem sinks unless they resolve inside the repository.
 """
 
 import importlib.util
+import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -15,6 +17,13 @@ SCRIPT = ROOT / "scripts" / "check_sensitive.py"
 _spec = importlib.util.spec_from_file_location("check_sensitive", SCRIPT)
 check_sensitive = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(check_sensitive)
+
+_URL_RE = re.compile(r"https?://[^\s'\"<>]+")
+
+
+def _url_hosts(text):
+    """Hostnames of the URLs embedded in text, for exact comparisons."""
+    return {urlsplit(match.group(0)).hostname for match in _URL_RE.finditer(text)}
 
 
 @pytest.fixture
@@ -110,7 +119,7 @@ def test_get_staged_content_fallback_reads_in_repo(repo, monkeypatch):
 def test_python_strings_only_scans_literals():
     src = "import os\nvalue = os.path.join('a', 'b')\nURL = 'https://real.example.com/x'\n"
     text = check_sensitive._python_strings(src)
-    assert "real.example.com" in text
+    assert _url_hosts(text) == {"real.example.com"}
     assert "os.path.join" not in text
 
 
@@ -128,13 +137,12 @@ def test_shell_strings_captures_heredoc_python_and_quoted():
         "echo 'https://quoted.example.net/x'\n"
     )
     text = check_sensitive._shell_strings(sh)
-    assert "heredoc.example.io" in text
-    assert "quoted.example.net" in text
+    assert _url_hosts(text) == {"heredoc.example.io", "quoted.example.net"}
 
 
 def test_shell_strings_heredoc_fallback_to_quotes():
     sh = "run <<'EOF'\nnot python at all 'https://fallback.example.org'\nEOF\n"
-    assert "fallback.example.org" in check_sensitive._shell_strings(sh)
+    assert _url_hosts(check_sensitive._shell_strings(sh)) == {"fallback.example.org"}
 
 
 # --- scan_files -----------------------------------------------------------
@@ -206,7 +214,9 @@ def test_main_reports_findings(repo, monkeypatch, capsys):
     rel = _write(repo, "leak.py", "URL = 'https://leak.example.com/api'\n")
     assert check_sensitive.main([rel]) == 1
     out = capsys.readouterr().out
-    assert "leak.example.com" in out
+    finding = re.search(r"^ - (\S+): (\S+)$", out, re.MULTILINE)
+    assert finding is not None
+    assert finding.groups() == (rel, "leak.example.com")
     assert "--no-verify" in out
 
 

@@ -157,17 +157,15 @@ def oauth_config():
 
 
 def config_key(oauth=None):
-    """SHA256 fingerprint of the current OAuth config for change detection.
+    """SHA256 fingerprint of the public OAuth config for change detection.
 
-    The fingerprint is stored in deployment state and backups; it must not
-    contain the LWA client secret in plaintext. Use a fast hash because the
-    secret is not a password — it is a config value compared for equality
-    only. The format matches the pre-change fingerprint so existing
-    deployments upgrade without re-connection.
+    The fingerprint is stored in deployment state and backups, so it is
+    derived only from public values (client id and callback URL) and never
+    from the LWA client secret. A rotated secret is used directly at token
+    exchange time; it does not need to invalidate this fingerprint.
     """
-    return hashlib.sha256(
-        "\0".join(oauth if oauth is not None else oauth_config()).encode()
-    ).hexdigest()
+    client, _, callback = oauth if oauth is not None else oauth_config()
+    return hashlib.sha256("\0".join((client, callback)).encode()).hexdigest()
 
 
 def atomic_write(path, content):
@@ -509,6 +507,17 @@ class DeploymentManager:
         self.cancel = threading.Event()
         self.thread = None
         self.state = json.loads(self.path.read_text()) if self.path.exists() else {}
+        if self.state.get("client_key") and not self.state.get("client_key_v"):
+            # Older fingerprints hashed the LWA client secret, so they cannot
+            # be re-derived without it. Trust the stored connection once and
+            # move to the secret-free fingerprint.
+            try:
+                self.state["client_key"] = config_key()
+            except (DeploymentError, ValueError):
+                pass
+            else:
+                self.state["client_key_v"] = 2
+                self.save()
         if self.state.get("import_unknown") and not self.state.get("import_attempt_id"):
             self.state["import_attempt_id"] = secrets.token_urlsafe(24)
             self.save()
