@@ -73,8 +73,9 @@ try:
         app.logger.info("Using ASK credentials under HOME=%s", ask_home)
 except Exception:
     pass
+app.config["ALEXA_SKILL"] = sb.create()  # the simulator invokes it in-app
 skill_adapter = SkillAdapter(
-    skill=sb.create(),
+    skill=app.config["ALEXA_SKILL"],
     skill_id="",  # pyright: ignore[reportArgumentType]
     app=app,
 )
@@ -121,33 +122,6 @@ class BasicAuthMiddleware:
             ],
         )
         return [b"Access denied"]
-
-
-@app.before_request
-def _inject_simulator_signature_headers():
-    """If the incoming request is from the simulator and lacks Alexa
-    signature headers, allow simulator-provided fallbacks to be injected so
-    the ask-sdk verifier sees them. This is intended for local development
-    only.
-    """
-    try:
-        if request.path == "/" and request.method == "POST":
-            # If real Signature headers are missing, accept simulator fallbacks
-            env = request.environ
-            if not request.headers.get("Signature"):
-                sim_sig = request.headers.get(
-                    "X-Simulator-Signature"
-                ) or request.args.get("sim_signature")
-                if sim_sig:
-                    env["HTTP_SIGNATURE"] = sim_sig
-            if not request.headers.get("SignatureCertChainUrl"):
-                sim_cert = request.headers.get(
-                    "X-Simulator-CertUrl"
-                ) or request.args.get("sim_cert")
-                if sim_cert:
-                    env["HTTP_SIGNATURECERTCHAINURL"] = sim_cert
-    except Exception:
-        pass
 
 
 # Respect X-Forwarded-* headers when running behind a reverse proxy so
@@ -291,17 +265,13 @@ def _capture_incoming_intent():
 
 @app.after_request
 def _record_incoming_intent(response):
-    """Retain the request, response and simulator origin for status diagnostics."""
+    """Retain the request and response for status diagnostics."""
     if getattr(g, "_incoming_alexa_payload", None) is not None:
         try:
             logs = app.config.setdefault("INTENT_LOGS", [])
             entry = {
                 "incoming": g._incoming_alexa_payload,
                 "response_status": response.status_code,
-                "simulator": bool(
-                    request.headers.get("X-Simulator-Bypass")
-                    or request.headers.get("X-Simulator-Signature")
-                ),
                 "response_body": response.get_data(as_text=True),
                 "ts": getattr(g, "_incoming_alexa_ts", None),
             }
@@ -332,56 +302,6 @@ def shutdown_setup_children(_signum):
 
 @app.route("/", methods=["POST"])
 def invoke_skill():
-    # Allow simulator-originated requests to bypass signature/timestamp
-    # verification for local testing when the simulator provides a
-    # simulator-specific header. This creates a temporary handler with
-    # verification disabled and dispatches the request through it. For
-    # normal requests we keep the existing behavior.
-    try:
-        if request.headers.get("X-Simulator-Bypass") or request.headers.get(
-            "X-Simulator-Signature"
-        ):
-            # Simulator bypass is available only to authenticated API users.
-            try:
-                user = get_env_secret("APP_USERNAME")
-                password = get_env_secret("APP_PASSWORD")
-            except Exception:
-                # Without credentials there is nothing to authenticate
-                # against: deny instead of falling through to normal
-                # dispatch, which would skip this app-credential check.
-                app.logger.exception("Cannot read the simulator credentials")
-                return Response("Simulator authentication required", 403)
-            auth = request.authorization
-            if (
-                not user
-                or not password
-                or not auth
-                or auth.username != user
-                or auth.password != password
-            ):
-                return Response("Simulator authentication required", 403)
-            try:
-                from ask_sdk_webservice_support import verifier_constants
-                from ask_sdk_webservice_support.webservice_handler import (
-                    WebserviceSkillHandler,
-                )
-
-                content = request.data.decode(verifier_constants.CHARACTER_ENCODING)
-                handler = WebserviceSkillHandler(
-                    skill_adapter._skill,
-                    verify_signature=False,
-                    verify_timestamp=False,
-                    verifiers=[],
-                )
-                response = handler.verify_request_and_dispatch(
-                    http_request_headers=request.headers, http_request_body=content
-                )
-                return jsonify(response)
-            except Exception:
-                app.logger.exception("Simulator dispatch without verification failed")
-                # fallthrough to normal dispatch
-    except Exception:
-        pass
     return skill_adapter.dispatch_request()
 
 

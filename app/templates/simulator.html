@@ -23,15 +23,7 @@
       <option value="pt-BR">Portuguese (Brazil) · pt-BR</option>
     </select></label>
   </div>
-  <div class="ma-targets">
-    <label class="ma-target"><input type="radio" name="target" value="local" id="target-local" checked /> Local service</label>
-    <label class="ma-target"><input type="radio" name="target" value="hostname" /> Public endpoint</label>
-  </div>
-  <details class="ma-detail">
-    <summary>Endpoint details</summary>
-    <div class="ma-small ma-muted">Public endpoint: <span id="hostname-label">SKILL_HOSTNAME</span></div>
-  </details>
-  <div class="ma-actions"><button class="ma-button ma-primary" id="send"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg> Send test intent</button><span class="ma-muted ma-small" id="target-status">Local service selected</span></div>
+  <div class="ma-actions"><button class="ma-button ma-primary" id="send"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg> Send test intent</button></div>
   <div class="ma-note">A simulator response verifies request handling. Actual Echo playback still needs a device test.</div>
 </section>
 <div class="ma-editors">
@@ -61,26 +53,6 @@
 {% endblock %}
 {% block scripts %}
 <script type="module">
-    const skillHostname = __SKILL_HOSTNAME__ || '';
-    // Show the configured public hostname in the endpoint details
-    try{
-      const hl = document.getElementById('hostname-label');
-      if(hl) hl.textContent = skillHostname || 'Not configured (set SKILL_HOSTNAME)';
-    }catch(e){
-      // best-effort: the endpoint detail is cosmetic; leave the fallback text if the DOM lookup fails
-    }
-    // Keep the selected-target status text in sync with the radio buttons
-    document.querySelectorAll('input[name="target"]').forEach((radio)=>{
-      radio.addEventListener('change', ()=>{
-        const st = document.getElementById('target-status');
-        if (!st) return;
-        if (radio.checked && radio.value === 'local') {
-          st.textContent = 'Local service selected';
-        } else if (radio.checked) {
-          st.textContent = 'Public endpoint selected';
-        }
-      });
-    });
     async function loadIntents(){
       const res = await fetch('/simulator/api');
       const j = await res.json();
@@ -153,11 +125,6 @@
 
     document.getElementById('send').addEventListener('click', async ()=>{
       const intent = document.getElementById('intent').value;
-      const use = document.querySelector('input[name="target"]:checked').value;
-      if(use === 'hostname' && !skillHostname){
-        alert('SKILL_HOSTNAME not configured on server');
-        return;
-      }
       const ta = document.getElementById('payload');
       let override = null;
       try{
@@ -168,7 +135,7 @@
         }
         override = null;
       }
-      const body = { intent: intent, use: use };
+      const body = { intent: intent };
       if(override) body.override_payload = override;
       const respEl = document.getElementById('response');
       const statusEl = document.getElementById('response-status');
