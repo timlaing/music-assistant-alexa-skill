@@ -1,11 +1,14 @@
 """Route definitions for alexa_api (alexa_routes)."""
 
 import json
+import logging
 from pathlib import Path
 
 import shared_store
 from app_settings import get_setting
 from flask import jsonify, request
+
+logger = logging.getLogger(__name__)
 
 
 def register_routes(bp):
@@ -77,10 +80,11 @@ def register_routes(bp):
                     "intents": [],
                 }
             ), 404
-        except Exception as e:
+        except Exception:
+            logger.exception("Error loading intents for locale %s", locale)
             return jsonify(
                 {
-                    "error": f"Error loading intents: {str(e)}",
+                    "error": "Error loading intents",
                     "locale": locale,
                     "invocationName": None,
                     "intents": [],

@@ -279,8 +279,9 @@ def send_player_command(player_id, command, is_superseded=None, echo_marker=None
     # A stalled background start can hold the lock for long, and Alexa waits only
     # 8 s for the answer; the command has superseded that start, so go ahead.
     locked = lock.acquire(timeout=COMMAND_LOCK_WAIT)
+    connect_failed = False
     try:
-        return bool(
+        sent = bool(
             asyncio.run(
                 _send_command(
                     server_url,
@@ -292,24 +293,20 @@ def send_player_command(player_id, command, is_superseded=None, echo_marker=None
                 )
             )
         )
-    except (CannotConnect, ConnectionFailed, InvalidServerVersion) as e:
-        logger.exception(
-            "Could not connect to Music Assistant at %s: %s", server_url, e
-        )
-        return False
-    except MusicAssistantError as e:
-        logger.exception(
-            "Music Assistant rejected %s command for player %s: %s",
-            command,
-            player_id,
-            e,
-        )
+    except (CannotConnect, ConnectionFailed, InvalidServerVersion):
+        # Do not log the server URL or the exception text: both may embed the
+        # MA API URL/token.
+        connect_failed = True
+        sent = False
+    except MusicAssistantError:
+        logger.exception("Music Assistant rejected the command for the player")
         return False
     except Exception:
-        logger.exception(
-            "Unexpected error sending %s command to MA player %s", command, player_id
-        )
+        logger.exception("Unexpected error sending a command to MA player")
         return False
     finally:
         if locked:
             lock.release()
+    if connect_failed:
+        logger.error("Could not connect to Music Assistant")
+    return sent

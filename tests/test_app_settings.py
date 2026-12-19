@@ -213,7 +213,7 @@ def test_ingress_save_changes_runtime_auth_deployment_and_callback(client, monke
     instance.update(review={"id": "old-review"})
     payload = {
         "revision": response.json["revision"],
-        "values": {"lwa_client_secret": "changed"},
+        "values": {"lwa_client_id": "changed-client"},
     }
     assert (
         gateway(

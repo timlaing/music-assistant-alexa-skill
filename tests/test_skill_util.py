@@ -195,6 +195,43 @@ def test_play_validation_request_exception(monkeypatch):
     assert "can't reach the audio file" in response.output_speech.ssml
 
 
+def test_validate_stream_url_skips_probe_without_configured_host(monkeypatch):
+    monkeypatch.setenv("MA_HOSTNAME", "")
+
+    def unexpected_head(*args, **kwargs):
+        raise AssertionError("probe must be skipped without a configured host")
+
+    monkeypatch.setattr(util.requests, "head", unexpected_head)
+    assert util.validate_stream_url("https://streams.example.com/song.mp3") is True
+
+
+def test_validate_stream_url_rejects_other_hosts_and_schemes(monkeypatch):
+    monkeypatch.setenv("MA_HOSTNAME", "https://streams.example.com/music")
+
+    def unexpected_head(*args, **kwargs):
+        raise AssertionError("probe must not run for another host or scheme")
+
+    monkeypatch.setattr(util.requests, "head", unexpected_head)
+    assert util.validate_stream_url("https://evil.example.net/song.mp3") is False
+    assert util.validate_stream_url("ftp://streams.example.com/song.mp3") is False
+
+
+def test_validate_stream_url_probes_configured_host(monkeypatch):
+    monkeypatch.setenv("MA_HOSTNAME", "https://streams.example.com/music")
+    heads = []
+    monkeypatch.setattr(
+        util.requests,
+        "head",
+        lambda url, **kw: heads.append(url) or _FakeResp(200),
+    )
+    assert (
+        util.validate_stream_url("https://streams.example.com/music/song.mp3?x=1")
+        is True
+    )
+    # The request is rebuilt on the configured host, path and query preserved.
+    assert heads == ["https://streams.example.com/music/song.mp3?x=1"]
+
+
 def test_play_with_apl_adds_document_and_speaks(monkeypatch):
     import shared_store
 

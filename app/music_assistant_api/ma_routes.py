@@ -1,11 +1,14 @@
 """Music Assistant stream push and snapshot endpoints."""
 
+import logging
 from urllib.parse import urlsplit
 
 import shared_store
 from app_settings import get_setting
 from flask import jsonify, request
 from public_urls import rewrite_url
+
+logger = logging.getLogger(__name__)
 
 
 def register_routes(bp):
@@ -48,8 +51,9 @@ def push_url():
     try:
         stream_url = rewrite_url(raw_url, base)
         image_url = pushed_image(payload, raw_url, base)
-    except (TypeError, ValueError) as exc:
-        return jsonify({"error": str(exc)}), 400
+    except (TypeError, ValueError):
+        logger.warning("Rejected MA push payload with invalid URLs", exc_info=True)
+        return jsonify({"error": "Invalid streamUrl or imageUrl"}), 400
     version = shared_store.set_ma(
         {
             "streamUrl": stream_url,

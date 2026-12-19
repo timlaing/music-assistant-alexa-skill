@@ -190,6 +190,37 @@ def deployment(monkeypatch, tmp_path):
     return manager, fake
 
 
+def test_legacy_client_key_is_upgraded_without_reconnect(deployment):
+    manager, _ = deployment
+    manager.state["client_key"] = "legacy-fingerprint"
+    manager.state.pop("client_key_v", None)
+    manager.save()
+    restored = DeploymentManager(manager.path)
+    assert restored.state["client_key"] == config_key()
+    assert restored.state["client_key_v"] == 2
+    assert restored.public_status()["connected"] is True
+
+
+def test_versioned_client_key_still_detects_config_changes(deployment, monkeypatch):
+    manager, _ = deployment
+    manager.update(client_key=config_key(), client_key_v=2)
+    monkeypatch.setenv("LWA_CLIENT_ID", "different-client")
+    restored = DeploymentManager(manager.path)
+    assert restored.state["client_key"] != config_key()
+    assert restored.public_status()["connected"] is False
+
+
+def test_legacy_client_key_is_kept_when_config_is_incomplete(deployment, monkeypatch):
+    manager, _ = deployment
+    manager.state["client_key"] = "legacy-fingerprint"
+    manager.state.pop("client_key_v", None)
+    manager.save()
+    monkeypatch.setenv("LWA_CLIENT_ID", "")
+    restored = DeploymentManager(manager.path)
+    assert restored.state["client_key"] == "legacy-fingerprint"
+    assert "client_key_v" not in restored.state
+
+
 def deploy(manager, create=False):
     manager.prepare("vendor", "" if create else SKILL, create)
     manager.deploy(manager.state["review"]["id"])
@@ -1357,7 +1388,9 @@ def test_status_preserves_connected_deployment_with_invalid_current_settings(
         ({"ma_hostname": "https://other-streams.example.com"}, False),
         ({"skill_hostname": BASE_URL + "/different-prefix/"}, False),
         ({"lwa_client_id": "different-client"}, True),
-        ({"lwa_client_secret": "different-secret"}, True),
+        # The client secret is not part of the fingerprint (it must never be
+        # hashed into persisted state); it is validated at token exchange.
+        ({"lwa_client_secret": "different-secret"}, False),
         ({"skill_hostname": "https://different.example.com/ma-alexa-skill/"}, True),
     ],
 )
@@ -1712,7 +1745,7 @@ def test_reconciliation_rejects_changed_oauth_configuration_during_listing(
 
     def changed_listing(vendor):
         result = original(vendor)
-        monkeypatch.setenv("LWA_CLIENT_SECRET", "different-client-secret")
+        monkeypatch.setenv("LWA_CLIENT_ID", "different-client-id")
         return result
 
     monkeypatch.setattr(manager, "skills", changed_listing)
@@ -1816,7 +1849,7 @@ def test_stale_returned_code_does_not_block_reconnect(deployment, monkeypatch):
     url = manager.authorize("browser")
     state = parse_qs(urlparse(url).query)["state"][0]
     manager.accept_callback(state, "old-code")
-    monkeypatch.setenv("LWA_CLIENT_SECRET", "replacement-secret")
+    monkeypatch.setenv("LWA_CLIENT_ID", "replacement-client")
     manager.authorize("new-browser")
     assert "code" not in manager.state["oauth"]
 

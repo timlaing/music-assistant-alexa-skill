@@ -177,6 +177,19 @@ def test_auth_health_and_idle_status(client):
     assert response.status_code != 200  # Missing Alexa signature must not be accepted.
 
 
+def test_intents_returns_generic_error_on_unexpected_failure(client, monkeypatch):
+    import alexa_api.alexa_routes as alexa_routes
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("internal detail")
+
+    monkeypatch.setattr(alexa_routes.json, "load", boom)
+    response = client.get("/alexa/intents", headers=AUTH)
+    assert response.status_code == 500
+    assert response.json["error"] == "Error loading intents"
+    assert "internal detail" not in response.get_data(as_text=True)
+
+
 @pytest.mark.parametrize(
     "payload",
     [

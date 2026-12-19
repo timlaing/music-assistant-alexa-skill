@@ -1,9 +1,11 @@
 """Tests for the status page endpoints and its ASK/deployment fragments."""
 
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
+import requests
 import shared_store
 from endpoints import status
 from skill_deployment import DeploymentError
@@ -92,7 +94,7 @@ def test_ask_manifest_html_branches():
     )
     assert is_green
     assert "testing enabled" in html
-    assert "cfg.example.com" in html
+    assert re.search(r"endpoint matches \(cfg\.example\.com\)", html)
     # Matching host, testing disabled -> yellow.
     html, is_green = status._ask_manifest_html(
         sid, manifest, "https://cfg.example.com", False
@@ -651,3 +653,67 @@ def test_compute_metadata_html_swallows_hostname_errors(client, monkeypatch):
     with app.test_request_context("/status"):
         html = status._compute_metadata_html()
     assert '<pre class="ma-code"' in html
+
+
+def test_check_host_start_details_do_not_leak_exception_text(monkeypatch):
+    def boom(*args, **kwargs):
+        raise requests.exceptions.ConnectionError("internal detail")
+
+    monkeypatch.setattr(status.requests, "get", boom)
+    results = status._check_host_start()
+    assert [r["error"] for r in results] == ["connection_error"] * 3
+    assert all(r["detail"] == "Cannot reach check-host.net" for r in results)
+
+
+def test_check_host_result_sanitizes_unexpected_errors(monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("internal detail")
+
+    monkeypatch.setattr(status.requests, "get", boom)
+    assert status._check_host_result("request-1") == {
+        "error": "unknown",
+        "detail": "Unexpected error contacting check-host.net",
+    }
+
+
+def test_check_host_result_sanitizes_http_errors(monkeypatch):
+    def boom(*args, **kwargs):
+        raise requests.exceptions.HTTPError(response=SimpleNamespace(status_code=502))
+
+    monkeypatch.setattr(status.requests, "get", boom)
+    result = status._check_host_result("request-1")
+    assert result["error"] == "http_error"
+    assert result["detail"] == "check-host.net returned an HTTP error"
+
+
+def test_check_host_start_sanitizes_http_errors(monkeypatch):
+    def boom(*args, **kwargs):
+        raise requests.exceptions.HTTPError(response=SimpleNamespace(status_code=503))
+
+    monkeypatch.setattr(status.requests, "get", boom)
+    results = status._check_host_start()
+    assert [r["error"] for r in results] == ["http_error"] * 3
+    assert all(r["detail"] == "check-host.net returned an HTTP error" for r in results)
+
+
+def test_check_host_start_sanitizes_unexpected_errors(monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("internal detail")
+
+    monkeypatch.setattr(status.requests, "get", boom)
+    results = status._check_host_start()
+    assert [r["error"] for r in results] == ["unknown"] * 3
+    assert all(
+        r["detail"] == "Unexpected error contacting check-host.net" for r in results
+    )
+
+
+def test_check_host_result_sanitizes_connection_errors(monkeypatch):
+    def boom(*args, **kwargs):
+        raise requests.exceptions.ConnectionError("internal detail")
+
+    monkeypatch.setattr(status.requests, "get", boom)
+    assert status._check_host_result("request-1") == {
+        "error": "connection_error",
+        "detail": "Cannot reach check-host.net",
+    }
