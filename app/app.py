@@ -21,6 +21,7 @@ from flask_ask_sdk.skill_adapter import SkillAdapter
 from ingress import IngressMiddleware, ui_path
 from ingress import enabled as ingress_enabled
 from setup_helpers import ask_home_from_credentials_dir
+from signal_helpers import register_signal_handlers
 from skill.lambda_function import (
     sb,  # sb is the SkillBuilder from skill/lambda_function.py
 )
@@ -428,14 +429,27 @@ def _dev_server_host():
     return os.environ.get("HOST", "0.0.0.0")
 
 
-if __name__ == "__main__":
+def _setup_procs():
+    """Setup subprocesses no longer live in-process; the manager owns cleanup."""
+    return {}
+
+
+def _serve():
     port = int(os.environ.get("PORT", "5000"))
     # Respect FLASK_DEBUG (1 enables debug mode) and FLASK_RELOADER (1 enables reloader)
     flask_debug = os.environ.get("FLASK_DEBUG", "0") == "1"
     use_reloader = flask_debug and os.environ.get("FLASK_RELOADER", "0") == "1"
+    # Stop an in-flight deployment before the signal handler re-raises it.
+    register_signal_handlers(
+        _setup_procs, on_shutdown=lambda: shutdown_setup_children(None)
+    )
     app.run(
         debug=flask_debug,
         use_reloader=use_reloader,
         host=_dev_server_host(),
         port=port,
     )
+
+
+if __name__ == "__main__":
+    _serve()

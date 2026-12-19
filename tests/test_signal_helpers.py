@@ -47,6 +47,56 @@ def test_shutdown_stops_children_then_reraises_signal(monkeypatch):
     ]
 
 
+def test_shutdown_runs_cleanup_then_reraises_signal(monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        signal_helpers,
+        "_shutdown_children",
+        lambda procs, signum, frame: events.append("children"),
+    )
+    monkeypatch.setattr(
+        signal_helpers.signal,
+        "signal",
+        lambda signum, handler: events.append(("signal", signum, handler)),
+    )
+    monkeypatch.setattr(
+        signal_helpers.os,
+        "kill",
+        lambda pid, signum: events.append(("kill", pid, signum)),
+    )
+
+    signal_helpers._shutdown(
+        lambda: {}, signal.SIGINT, None, on_shutdown=lambda: events.append("cleanup")
+    )
+
+    assert events == [
+        "children",
+        "cleanup",
+        ("signal", signal.SIGINT, signal.SIG_DFL),
+        ("kill", os.getpid(), signal.SIGINT),
+    ]
+
+
+def test_shutdown_cleanup_error_still_reraises_signal(monkeypatch):
+    events = []
+    monkeypatch.setattr(signal_helpers, "_shutdown_children", lambda *args: None)
+    monkeypatch.setattr(signal_helpers.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(
+        signal_helpers.os,
+        "kill",
+        lambda pid, signum: events.append(("kill", pid, signum)),
+    )
+
+    def failing_cleanup():
+        raise RuntimeError("cleanup failed")
+
+    signal_helpers._shutdown(
+        lambda: {}, signal.SIGTERM, None, on_shutdown=failing_cleanup
+    )
+
+    assert events == [("kill", os.getpid(), signal.SIGTERM)]
+
+
 def test_registered_handler_runs_shutdown(monkeypatch):
     installed = {}
     monkeypatch.setattr(
@@ -56,14 +106,22 @@ def test_registered_handler_runs_shutdown(monkeypatch):
     monkeypatch.setattr(
         signal_helpers,
         "_shutdown",
-        lambda get_procs, signum, frame: calls.append((get_procs, signum)),
+        lambda get_procs, signum, frame, on_shutdown=None: calls.append(
+            (get_procs, signum, on_shutdown)
+        ),
     )
 
     def get_procs():
         return {}
 
-    signal_helpers.register_signal_handlers(get_procs)
+    def cleanup():
+        return None
+
+    signal_helpers.register_signal_handlers(get_procs, on_shutdown=cleanup)
     for signum in (signal.SIGINT, signal.SIGTERM):
         installed[signum](signum, None)
 
-    assert calls == [(get_procs, signal.SIGINT), (get_procs, signal.SIGTERM)]
+    assert calls == [
+        (get_procs, signal.SIGINT, cleanup),
+        (get_procs, signal.SIGTERM, cleanup),
+    ]
