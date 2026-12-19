@@ -443,12 +443,20 @@ def _serve():
     register_signal_handlers(
         _setup_procs, on_shutdown=lambda: shutdown_setup_children(None)
     )
-    app.run(
-        debug=flask_debug,
-        use_reloader=use_reloader,
-        host=_dev_server_host(),
-        port=port,
-    )
+    try:
+        app.run(
+            debug=flask_debug,
+            use_reloader=use_reloader,
+            host=_dev_server_host(),
+            port=port,
+        )
+    finally:
+        # The reloader installs its own SIGTERM handler (sys.exit(0)), which
+        # bypasses the handlers above; clean up when the server exits this way.
+        try:
+            shutdown_setup_children(None)
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

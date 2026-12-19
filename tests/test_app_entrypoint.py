@@ -1,5 +1,7 @@
 """The application entry point wires signal handling and deployment cleanup."""
 
+import pytest
+
 import app as app_module
 
 
@@ -50,3 +52,27 @@ def test_serve_binds_host_and_port(monkeypatch):
         "host": "127.0.0.1",
         "port": 8080,
     }
+
+
+def test_serve_stops_deployment_when_server_exits(monkeypatch):
+    """The reloader's SIGTERM handler exits without the signal handler above."""
+    monkeypatch.setattr(
+        app_module, "register_signal_handlers", lambda *args, **kwargs: None
+    )
+    stopped = []
+
+    class Manager:
+        def stop(self):
+            stopped.append(True)
+
+    monkeypatch.setitem(app_module.app.extensions, "skill_deployment", Manager())
+
+    def fake_run(**kwargs):
+        raise SystemExit(0)
+
+    monkeypatch.setattr(app_module.app, "run", fake_run)
+
+    with pytest.raises(SystemExit):
+        app_module._serve()
+
+    assert stopped == [True]

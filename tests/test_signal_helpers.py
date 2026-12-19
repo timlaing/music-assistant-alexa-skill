@@ -8,6 +8,12 @@ import pytest
 import signal_helpers
 
 
+@pytest.fixture(autouse=True)
+def _not_pid_1(monkeypatch):
+    """Never let a shutdown test reach a real os._exit when pytest is PID 1."""
+    monkeypatch.setattr(signal_helpers.os, "getpid", lambda: 4242)
+
+
 def test_register_signal_handlers_installs_both_signals(monkeypatch):
     installed = {}
     monkeypatch.setattr(
