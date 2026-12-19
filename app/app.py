@@ -21,6 +21,7 @@ from flask_ask_sdk.skill_adapter import SkillAdapter
 from ingress import IngressMiddleware, ui_path
 from ingress import enabled as ingress_enabled
 from setup_helpers import ask_home_from_credentials_dir
+from signal_helpers import register_signal_handlers
 from skill.lambda_function import (
     sb,  # sb is the SkillBuilder from skill/lambda_function.py
 )
@@ -423,13 +424,47 @@ def health():
     return jsonify({"status": "ok"})
 
 
-if __name__ == "__main__":
+def _dev_server_host():
+    """Host for the Flask dev server: $HOST when set, else all interfaces."""
+    return os.environ.get("HOST") or "0.0.0.0"
+
+
+def _setup_procs():
+    """Setup subprocesses no longer live in-process; the manager owns cleanup."""
+    return {}
+
+
+def _serve():
     port = int(os.environ.get("PORT", "5000"))
     # Respect FLASK_DEBUG (1 enables debug mode) and FLASK_RELOADER (1 enables reloader)
     flask_debug = os.environ.get("FLASK_DEBUG", "0") == "1"
-    if flask_debug:
-        use_reloader = os.environ.get("FLASK_RELOADER", "0") == "1"
-        app.run(debug=True, use_reloader=use_reloader, host="0.0.0.0", port=port)
-    else:
-        # Production/dev host mode: don't use the reloader to avoid transient restarts
-        app.run(debug=False, host="0.0.0.0", port=port)
+    use_reloader = flask_debug and os.environ.get("FLASK_RELOADER", "0") == "1"
+    reloader_options = {}
+    if use_reloader:
+        from dev_reloader import install_graceful_reloader
+
+        install_graceful_reloader()
+        reloader_options["reloader_type"] = "graceful"
+    # Stop an in-flight deployment before the signal handler re-raises it.
+    register_signal_handlers(
+        _setup_procs, on_shutdown=lambda: shutdown_setup_children(None)
+    )
+    try:
+        app.run(
+            debug=flask_debug,
+            use_reloader=use_reloader,
+            host=_dev_server_host(),
+            port=port,
+            **reloader_options,
+        )
+    finally:
+        # The reloader installs its own SIGTERM handler (sys.exit(0)), which
+        # bypasses the handlers above; clean up when the server exits this way.
+        try:
+            shutdown_setup_children(None)
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    _serve()
