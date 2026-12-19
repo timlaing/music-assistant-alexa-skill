@@ -147,6 +147,15 @@ def simulator_send():
     - override_payload: optional full request envelope (object or JSON string)
     - sample: optional sample utterance (unused, kept for future)
     """
+    # Global UI authentication is optional when no credentials are configured.
+    # Invoking unsigned skill requests must still require authenticated ingress
+    # or configured UI credentials, as the old simulator bypass did.
+    from env_secrets import get_env_secret
+
+    if not request.environ.get("ma.trusted_ingress") and not (
+        get_env_secret("APP_USERNAME") and get_env_secret("APP_PASSWORD")
+    ):
+        return jsonify({"error": "Simulator authentication required"}), 403
     data = request.get_json(silent=True) or {}
     intent = data.get("intent")
     if not intent:

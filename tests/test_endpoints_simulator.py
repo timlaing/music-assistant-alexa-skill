@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from ask_sdk_core.skill_builder import SkillBuilder
 from ask_sdk_core.utils import is_intent_name
 from endpoints import simulator
@@ -83,6 +85,38 @@ def test_simulator_send_requires_intent(client):
     response = client.post("/simulator/send", headers=AUTH, json={})
     assert response.status_code == 400
     assert response.json["error"] == "missing intent"
+
+
+@pytest.mark.parametrize(
+    "missing", [("APP_USERNAME",), ("APP_PASSWORD",), ("APP_USERNAME", "APP_PASSWORD")]
+)
+def test_simulator_requires_configured_credentials(client, monkeypatch, missing):
+    for name in missing:
+        monkeypatch.delenv(name, raising=False)
+    response = client.post("/simulator/send", json={"intent": "HelloIntent"})
+    assert response.status_code in (401, 403)
+
+
+def test_simulator_rejects_unauthenticated_requests(client):
+    assert (
+        client.post("/simulator/send", json={"intent": "HelloIntent"}).status_code
+        == 401
+    )
+
+
+def test_simulator_allows_trusted_ingress_without_app_credentials(client, monkeypatch):
+    from test_ingress import gateway
+
+    monkeypatch.setenv("HA_INGRESS_ENABLED", "true")
+    monkeypatch.delenv("APP_USERNAME")
+    monkeypatch.delenv("APP_PASSWORD")
+    skill, seen = _stub_skill()
+    monkeypatch.setitem(client.application.config, "ALEXA_SKILL", skill)
+    response = gateway(
+        client, "/simulator/send", method="post", json={"intent": "HelloIntent"}
+    )
+    assert response.json["status_code"] == 200
+    assert "system" in seen
 
 
 def test_simulator_send_runs_the_intent_in_the_app(client, monkeypatch):
