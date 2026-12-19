@@ -426,7 +426,7 @@ def health():
 
 def _dev_server_host():
     """Host for the Flask dev server: $HOST when set, else all interfaces."""
-    return os.environ.get("HOST", "0.0.0.0")
+    return os.environ.get("HOST") or "0.0.0.0"
 
 
 def _setup_procs():

@@ -3,6 +3,8 @@
 import os
 import signal
 
+import pytest
+
 import signal_helpers
 
 
@@ -95,6 +97,34 @@ def test_shutdown_cleanup_error_still_reraises_signal(monkeypatch):
     )
 
     assert events == [("kill", os.getpid(), signal.SIGTERM)]
+
+
+def test_shutdown_exits_explicitly_as_pid_1(monkeypatch):
+    class ExitCalled(Exception):
+        pass
+
+    events = []
+    monkeypatch.setattr(signal_helpers.os, "getpid", lambda: 1)
+
+    def fake_exit(status):
+        events.append(("exit", status))
+        raise ExitCalled
+
+    monkeypatch.setattr(signal_helpers.os, "_exit", fake_exit)
+    monkeypatch.setattr(
+        signal_helpers,
+        "_shutdown_children",
+        lambda *args: events.append("children"),
+    )
+    monkeypatch.setattr(
+        signal_helpers.signal, "signal", lambda *args: events.append("signal")
+    )
+    monkeypatch.setattr(signal_helpers.os, "kill", lambda *args: events.append("kill"))
+
+    with pytest.raises(ExitCalled):
+        signal_helpers._shutdown(lambda: {}, signal.SIGTERM, None)
+
+    assert events == ["children", ("exit", 128 + signal.SIGTERM)]
 
 
 def test_registered_handler_runs_shutdown(monkeypatch):

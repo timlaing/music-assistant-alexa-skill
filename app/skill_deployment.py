@@ -947,11 +947,20 @@ class DeploymentManager:
 
     def stop(self):
         self.cancel.set()
-        if self.state.get("phase") in BUSY:
-            self.update(
-                phase="interrupted",
-                message="Deployment interrupted by shutdown. Resume or review again.",
-            )
+        if self.state.get("phase") not in BUSY:
+            return
+        # A token refresh can hold the lock across a 30s HTTP request, so never
+        # wait for it in a signal handler. A busy phase is repaired at startup.
+        if not self.lock.acquire(timeout=1):
+            return
+        try:
+            if self.state.get("phase") in BUSY:
+                self.update(
+                    phase="interrupted",
+                    message="Deployment interrupted by shutdown. Resume or review again.",
+                )
+        finally:
+            self.lock.release()
 
     def poll(self, path, label):
         deadline = time.monotonic() + 600

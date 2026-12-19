@@ -83,6 +83,9 @@ def _shutdown(get_procs, signum, frame, on_shutdown=None):
         except Exception:
             # A failing cleanup must not stop the process from exiting.
             pass
+    if os.getpid() == 1:
+        # PID 1 ignores default signal dispositions, so re-raising would not exit.
+        os._exit(128 + signum)
     signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)
 
