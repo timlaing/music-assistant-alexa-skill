@@ -439,6 +439,12 @@ def _serve():
     # Respect FLASK_DEBUG (1 enables debug mode) and FLASK_RELOADER (1 enables reloader)
     flask_debug = os.environ.get("FLASK_DEBUG", "0") == "1"
     use_reloader = flask_debug and os.environ.get("FLASK_RELOADER", "0") == "1"
+    reloader_options = {}
+    if use_reloader:
+        from dev_reloader import install_graceful_reloader
+
+        install_graceful_reloader()
+        reloader_options["reloader_type"] = "graceful"
     # Stop an in-flight deployment before the signal handler re-raises it.
     register_signal_handlers(
         _setup_procs, on_shutdown=lambda: shutdown_setup_children(None)
@@ -449,6 +455,7 @@ def _serve():
             use_reloader=use_reloader,
             host=_dev_server_host(),
             port=port,
+            **reloader_options,
         )
     finally:
         # The reloader installs its own SIGTERM handler (sys.exit(0)), which

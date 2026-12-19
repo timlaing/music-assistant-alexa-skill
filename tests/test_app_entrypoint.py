@@ -76,3 +76,14 @@ def test_serve_stops_deployment_when_server_exits(monkeypatch):
         app_module._serve()
 
     assert stopped == [True]
+
+
+def test_serve_uses_graceful_reloader(monkeypatch):
+    monkeypatch.setenv("FLASK_DEBUG", "1")
+    monkeypatch.setenv("FLASK_RELOADER", "1")
+    monkeypatch.setattr(app_module, "register_signal_handlers", lambda *a, **k: None)
+    options = {}
+    monkeypatch.setattr(app_module.app, "run", lambda **kwargs: options.update(kwargs))
+    app_module._serve()
+    assert options["use_reloader"] is True
+    assert options["reloader_type"] == "graceful"
