@@ -580,6 +580,28 @@ def test_launch_refreshes_stale_stream_url_via_ma_resume(monkeypatch):
     assert ma_control.is_echo_of_ma_command("echo-1", "play_refresh")
 
 
+def test_launch_refreshes_when_stream_url_cannot_be_probed(monkeypatch):
+    device_mapping.set_player_for_device("echo-1", "ma-player")
+    monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
+    # No probe could be made (e.g. no configured MA host): refresh anyway.
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: None)
+    monkeypatch.setattr(handlers, "_REFRESH_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(handlers, "_REFRESH_WAIT_SECONDS", 1)
+    shared_store.set_ma({"streamUrl": STALE_URL, "title": "t"})
+    sent = []
+
+    def fake_send(player, command, **_):
+        sent.append((player, command))
+        shared_store.set_ma({"streamUrl": FRESH_URL, "title": "t"})
+        return True
+
+    monkeypatch.setattr(ma_control, "send_player_command", fake_send)
+    response = invoke(event())
+
+    assert sent == [("ma-player", "resume")]
+    assert response["directives"][0]["audioItem"]["stream"]["url"] == FRESH_URL
+
+
 def test_launch_stale_url_unmapped_device_speaks_not_mapped(monkeypatch):
     monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
     monkeypatch.setattr(util, "validate_stream_url", lambda url: False)

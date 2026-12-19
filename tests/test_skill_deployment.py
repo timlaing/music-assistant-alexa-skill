@@ -219,6 +219,26 @@ def test_legacy_client_key_is_kept_when_config_is_incomplete(deployment, monkeyp
     restored = DeploymentManager(manager.path)
     assert restored.state["client_key"] == "legacy-fingerprint"
     assert "client_key_v" not in restored.state
+    # Once the configuration is repaired the migration is retried.
+    monkeypatch.setenv("LWA_CLIENT_ID", "client")
+    restored._adopt_legacy_client_key()
+    assert restored.state["client_key"] == config_key()
+    assert restored.state["client_key_v"] == 2
+
+
+def test_authorization_marks_client_key_version(deployment, monkeypatch):
+    manager, _ = deployment
+    url = manager.authorize("browser")
+    state = parse_qs(urlparse(url).query)["state"][0]
+    manager.accept_callback(state, "code")
+    manager.complete_authorization("browser")
+    assert manager.state["client_key"] == config_key()
+    assert manager.state["client_key_v"] == 2
+    # A later client-id change is still detected after a reload.
+    monkeypatch.setenv("LWA_CLIENT_ID", "different-client")
+    restored = DeploymentManager(manager.path)
+    assert restored.state["client_key"] != config_key()
+    assert restored.public_status()["connected"] is False
 
 
 def deploy(manager, create=False):

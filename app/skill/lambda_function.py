@@ -283,12 +283,16 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
         # stale URL fails with no way to recover.
         validate = True
         if not util.skip_url_validation():
-            if util.validate_stream_url(url):
+            reachable = util.validate_stream_url(url)
+            if reachable is True:
                 # Already proven reachable - don't HEAD it again in play().
                 validate = False
             else:
+                # False: the URL is stale. None: it could not be probed (no
+                # configured MA host). Try the MA refresh in both cases - it
+                # recovers stale flow URLs without requesting an untrusted host.
                 logger.info(
-                    "Stored stream URL failed validation; refreshing via MA resume"
+                    "Stored stream URL not confirmed reachable; refreshing via MA resume"
                 )
                 device_id = _device_id_from(handler_input)
                 player_id = device_mapping.get_player_for_device(device_id)

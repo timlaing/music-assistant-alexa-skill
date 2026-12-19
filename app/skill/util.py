@@ -92,7 +92,11 @@ def push_alexa_metadata(url):
 
 
 def validate_stream_url(url):
-    """HEAD the stream URL (streaming GET fallback); True when HTTP < 400.
+    """HEAD the stream URL (streaming GET fallback) to see if it is reachable.
+
+    Returns True when reachable (HTTP < 400), False when the probe failed,
+    and None when no probe could be made because no public MA host is
+    configured (the probe is restricted to that host, see below).
 
     Used by play() before sending the Play directive, and by the launch/play
     handler to detect a stale flow URL (issue #40): Music Assistant answers
@@ -106,7 +110,7 @@ def validate_stream_url(url):
         # Nothing to compare against: skip the probe instead of requesting an
         # untrusted URL.
         logging.info("No MA host configured; skipping stream URL probe")
-        return True
+        return None
     if parsed.scheme not in ("http", "https") or parsed.hostname != allowed.hostname:
         logging.warning("Refusing to probe stream URL outside the configured MA host")
         return False
@@ -173,7 +177,7 @@ def _validated_stream_url(url, response_builder, validate=True):
         logging.info("Stream URL (validation skipped by caller): %s", url)
         return url, None
 
-    if not validate_stream_url(url):
+    if validate_stream_url(url) is False:
         response_builder.speak(
             "Sorry, I can't reach the audio file. Please check that your stream URL is internet accessible via HTTPS at the MA_HOSTNAME variable you provided."
         )
