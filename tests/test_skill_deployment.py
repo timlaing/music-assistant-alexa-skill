@@ -190,51 +190,16 @@ def deployment(monkeypatch, tmp_path):
     return manager, fake
 
 
-def test_legacy_client_key_is_upgraded_without_reconnect(deployment):
-    manager, _ = deployment
-    manager.state["client_key"] = "legacy-fingerprint"
-    manager.state.pop("client_key_v", None)
-    manager.save()
-    restored = DeploymentManager(manager.path)
-    assert restored.state["client_key"] == config_key()
-    assert restored.state["client_key_v"] == 2
-    assert restored.public_status()["connected"] is True
-
-
-def test_versioned_client_key_still_detects_config_changes(deployment, monkeypatch):
-    manager, _ = deployment
-    manager.update(client_key=config_key(), client_key_v=2)
-    monkeypatch.setenv("LWA_CLIENT_ID", "different-client")
-    restored = DeploymentManager(manager.path)
-    assert restored.state["client_key"] != config_key()
-    assert restored.public_status()["connected"] is False
-
-
-def test_legacy_client_key_is_kept_when_config_is_incomplete(deployment, monkeypatch):
-    manager, _ = deployment
-    manager.state["client_key"] = "legacy-fingerprint"
-    manager.state.pop("client_key_v", None)
-    manager.save()
-    monkeypatch.setenv("LWA_CLIENT_ID", "")
-    restored = DeploymentManager(manager.path)
-    assert restored.state["client_key"] == "legacy-fingerprint"
-    assert "client_key_v" not in restored.state
-    # Once the configuration is repaired the migration is retried.
-    monkeypatch.setenv("LWA_CLIENT_ID", "client")
-    restored._adopt_legacy_client_key()
-    assert restored.state["client_key"] == config_key()
-    assert restored.state["client_key_v"] == 2
-
-
-def test_authorization_marks_client_key_version(deployment, monkeypatch):
+def test_client_id_change_after_authorization_requires_reconnect(
+    deployment, monkeypatch
+):
     manager, _ = deployment
     url = manager.authorize("browser")
     state = parse_qs(urlparse(url).query)["state"][0]
     manager.accept_callback(state, "code")
     manager.complete_authorization("browser")
     assert manager.state["client_key"] == config_key()
-    assert manager.state["client_key_v"] == 2
-    # A later client-id change is still detected after a reload.
+    # A later client-id change is detected after a reload.
     monkeypatch.setenv("LWA_CLIENT_ID", "different-client")
     restored = DeploymentManager(manager.path)
     assert restored.state["client_key"] != config_key()

@@ -507,7 +507,6 @@ class DeploymentManager:
         self.cancel = threading.Event()
         self.thread = None
         self.state = json.loads(self.path.read_text()) if self.path.exists() else {}
-        self._adopt_legacy_client_key()
         if self.state.get("import_unknown") and not self.state.get("import_attempt_id"):
             self.state["import_attempt_id"] = secrets.token_urlsafe(24)
             self.save()
@@ -517,26 +516,6 @@ class DeploymentManager:
                 message="Deployment interrupted by restart. Resume an accepted import, or review the selected skill again.",
             )
             self.save()
-
-    def _adopt_legacy_client_key(self):
-        """Adopt the secret-free OAuth fingerprint for pre-existing state.
-
-        Older fingerprints hashed the LWA client secret, so they cannot be
-        re-derived without it: a stored value without the version marker is
-        trusted once and replaced. Versioned mismatches are left alone so a
-        genuine client/config change still requires a reconnect. Also called
-        after a settings save because the OAuth config may become valid again
-        long after startup.
-        """
-        if not self.state.get("client_key") or self.state.get("client_key_v"):
-            return
-        try:
-            key = config_key()
-        except (DeploymentError, ValueError):
-            return
-        self.state["client_key"] = key
-        self.state["client_key_v"] = 2
-        self.save()
 
     def save(self):
         atomic_write(self.path, json.dumps(self.state).encode())
@@ -781,7 +760,6 @@ class DeploymentManager:
             )
             self.state.update(
                 client_key=fingerprint,
-                client_key_v=2,
                 message="Amazon connected. Select the developer account and personal skill.",
             )
             self.save()
@@ -1594,9 +1572,6 @@ def _save_settings():
             raise SettingsError(
                 "Wait for the current deployment operation before saving settings."
             )
-        # Retry a deferred legacy-fingerprint migration now that the OAuth
-        # config may be valid again (e.g. the client id was restored).
-        instance._adopt_legacy_client_key()
         try:
             previous_key = config_key()
         except (DeploymentError, ValueError):

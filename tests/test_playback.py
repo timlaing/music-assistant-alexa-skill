@@ -602,6 +602,16 @@ def test_launch_refreshes_when_stream_url_cannot_be_probed(monkeypatch):
     assert response["directives"][0]["audioItem"]["stream"]["url"] == FRESH_URL
 
 
+def test_launch_unmapped_device_plays_when_probe_skipped(monkeypatch):
+    monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
+    # No probe was possible (no configured MA host) and no mapping exists:
+    # playback continues with the stored URL instead of the pairing error.
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: None)
+    shared_store.set_ma({"streamUrl": FRESH_URL, "title": "t"})
+    response = invoke(event())
+    assert response["directives"][0]["audioItem"]["stream"]["url"] == FRESH_URL
+
+
 def test_launch_stale_url_unmapped_device_speaks_not_mapped(monkeypatch):
     monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
     monkeypatch.setattr(util, "validate_stream_url", lambda url: False)

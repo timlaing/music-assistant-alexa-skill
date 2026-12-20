@@ -297,22 +297,31 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
                 device_id = _device_id_from(handler_input)
                 player_id = device_mapping.get_player_for_device(device_id)
                 if not player_id:
-                    logger.warning(
-                        "No MA player mapped for device_id=%s; cannot refresh stale URL",
+                    if reachable is False:
+                        logger.warning(
+                            "No MA player mapped for device_id=%s; cannot refresh stale URL",
+                            _sanitize_log_value(device_id),
+                        )
+                        handler_input.response_builder.speak(
+                            _(data.DEVICE_NOT_MAPPED_MSG)
+                        ).set_should_end_session(True)
+                        return handler_input.response_builder.response
+                    # No probe was possible and there is nothing to refresh:
+                    # keep the stored URL so APL playback (which supports
+                    # unmapped devices) can still render it.
+                    logger.info(
+                        "No MA player mapped for device_id=%s; skipping stale-URL refresh",
                         _sanitize_log_value(device_id),
                     )
-                    handler_input.response_builder.speak(
-                        _(data.DEVICE_NOT_MAPPED_MSG)
-                    ).set_should_end_session(True)
-                    return handler_input.response_builder.response
-
-                refreshed = _refresh_stream_url(device_id, player_id)
-                if refreshed:
-                    url = refreshed
-                    validate = False
-                # On refresh failure fall through with the stored URL and
-                # validate=True: play()'s validation speaks the usual
-                # reachability error instead of silently serving a 404 URL.
+                else:
+                    refreshed = _refresh_stream_url(device_id, player_id)
+                    if refreshed:
+                        url = refreshed
+                        validate = False
+                    # On refresh failure fall through with the stored URL and
+                    # validate=True: for a failed probe play() speaks the usual
+                    # reachability error instead of silently serving a 404 URL,
+                    # and an unprobed URL is played optimistically.
 
         _supersede_pending_playback(handler_input)
         return util.play(
