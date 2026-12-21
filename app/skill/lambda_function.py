@@ -288,40 +288,11 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
                 # Already proven reachable - don't HEAD it again in play().
                 validate = False
             else:
-                # False: the URL is stale. None: it could not be probed (no
-                # configured MA host). Try the MA refresh in both cases - it
-                # recovers stale flow URLs without requesting an untrusted host.
-                logger.info(
-                    "Stored stream URL not confirmed reachable; refreshing via MA resume"
+                url, validate, error = _refresh_unconfirmed_stream_url(
+                    handler_input, url, reachable
                 )
-                device_id = _device_id_from(handler_input)
-                player_id = device_mapping.get_player_for_device(device_id)
-                if not player_id:
-                    if reachable is False:
-                        logger.warning(
-                            "No MA player mapped for device_id=%s; cannot refresh stale URL",
-                            _sanitize_log_value(device_id),
-                        )
-                        handler_input.response_builder.speak(
-                            _(data.DEVICE_NOT_MAPPED_MSG)
-                        ).set_should_end_session(True)
-                        return handler_input.response_builder.response
-                    # No probe was possible and there is nothing to refresh:
-                    # keep the stored URL so APL playback (which supports
-                    # unmapped devices) can still render it.
-                    logger.info(
-                        "No MA player mapped for device_id=%s; skipping stale-URL refresh",
-                        _sanitize_log_value(device_id),
-                    )
-                else:
-                    refreshed = _refresh_stream_url(device_id, player_id)
-                    if refreshed:
-                        url = refreshed
-                        validate = False
-                    # On refresh failure fall through with the stored URL and
-                    # validate=True: for a failed probe play() speaks the usual
-                    # reachability error instead of silently serving a 404 URL,
-                    # and an unprobed URL is played optimistically.
+                if error is not None:
+                    return error
 
         _supersede_pending_playback(handler_input)
         return util.play(
@@ -523,8 +494,12 @@ def _refresh_stream_url(device_id, player_id):
     # into the device when it receives players.play(); that echo is a side
     # effect of this refresh, not a user resume, so ResumeIntentHandler
     # swallows exactly this token instead of playing a second time.
-    ma_control.mark_ma_triggered(device_id, "play_refresh")
-    if not ma_control.send_player_command(player_id, "resume"):
+    marker = ma_control.mark_ma_triggered(device_id, "play_refresh")
+    if not ma_control.send_player_command(player_id, "resume", echo_marker=marker):
+        # A call that never reached MA cannot produce an echo: drop the
+        # marker so a genuine ResumeIntent is not swallowed for its window.
+        if marker is not None and not marker.sent:
+            ma_control.clear_ma_triggered(device_id, "play_refresh", marker)
         return None
 
     deadline = time.monotonic() + _REFRESH_WAIT_SECONDS
@@ -542,6 +517,44 @@ def _refresh_stream_url(device_id, player_id):
 
     logger.warning("Timed out waiting for MA to push a fresh stream URL")
     return None
+
+
+def _refresh_unconfirmed_stream_url(handler_input, url, reachable):
+    """Try the MA refresh for a stream URL that could not be confirmed.
+
+    `reachable` is validate_stream_url()'s result: False (stale) or None
+    (not probed because no MA host is configured). Returns
+    (url, validate, error_response): error_response is the pairing error when
+    an unmapped device's URL is definitively stale, otherwise None.
+    """
+    _ = handler_input.attributes_manager.request_attributes["_"]
+    logger.info("Stored stream URL not confirmed reachable; refreshing via MA resume")
+    device_id = _device_id_from(handler_input)
+    player_id = device_mapping.get_player_for_device(device_id)
+    if player_id:
+        refreshed = _refresh_stream_url(device_id, player_id)
+        if refreshed:
+            return refreshed, False, None
+        # Refresh failed: keep the stored URL and validate=True so play()
+        # speaks the usual reachability error instead of serving a 404 URL.
+        return url, True, None
+    if reachable is False:
+        logger.warning(
+            "No MA player mapped for device_id=%s; cannot refresh stale URL",
+            _sanitize_log_value(device_id),
+        )
+        handler_input.response_builder.speak(
+            _(data.DEVICE_NOT_MAPPED_MSG)
+        ).set_should_end_session(True)
+        return url, True, handler_input.response_builder.response
+    # No probe occurred (no configured MA host) and the device is unmapped:
+    # nothing to refresh. Keep the stored URL so APL playback, which supports
+    # unmapped devices, still renders it; play() proceeds optimistically.
+    logger.info(
+        "No MA player mapped for device_id=%s; skipping stale-URL refresh",
+        _sanitize_log_value(device_id),
+    )
+    return url, True, None
 
 
 class NextOrPreviousIntentHandler(AbstractRequestHandler):

@@ -602,6 +602,20 @@ def test_launch_refreshes_when_stream_url_cannot_be_probed(monkeypatch):
     assert response["directives"][0]["audioItem"]["stream"]["url"] == FRESH_URL
 
 
+def test_launch_refresh_not_sent_clears_echo_marker(monkeypatch):
+    device_mapping.set_player_for_device("echo-1", "ma-player")
+    monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
+    shared_store.set_ma({"streamUrl": STALE_URL, "title": "t"})
+    monkeypatch.setattr(ma_control, "send_player_command", lambda *a, **k: False)
+
+    invoke(event())
+
+    # The failed refresh never reached MA, so no echo is coming: a genuine
+    # ResumeIntent must not be swallowed.
+    assert ma_control.is_echo_of_ma_command("echo-1", "play_refresh") is False
+
+
 def test_launch_unmapped_device_plays_when_probe_skipped(monkeypatch):
     monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
     # No probe was possible (no configured MA host) and no mapping exists:

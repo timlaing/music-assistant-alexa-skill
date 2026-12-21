@@ -177,6 +177,27 @@ def test_pause_or_stop_commits_its_marker_before_the_call(monkeypatch, command):
     )
 
 
+def test_resume_commits_its_marker_before_the_call(monkeypatch):
+    client = SimpleNamespace(players=SimpleNamespace(play=AsyncMock()))
+    monkeypatch.setattr(
+        ma_control, "MusicAssistantClient", _fake_client_context(client)
+    )
+    marker = ma_control.mark_ma_triggered("dev-resume", "resume")
+
+    async def action(player):
+        # The echo can arrive before send_player_command returns, so the
+        # marker must already suppress it while the call is in flight.
+        assert marker.sent is True
+        assert ma_control.is_echo_of_ma_command("dev-resume", "resume") is True
+
+    client.players.play.side_effect = action
+    assert asyncio.run(
+        ma_control._send_command(
+            "http://ma:8095", "tok", "player", "resume", None, marker
+        )
+    )
+
+
 def test_failed_pause_keeps_its_marker_for_a_possible_echo(monkeypatch):
     client = SimpleNamespace(
         players=SimpleNamespace(pause=AsyncMock(side_effect=RuntimeError("boom")))

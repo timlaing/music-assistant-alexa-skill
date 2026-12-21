@@ -150,17 +150,23 @@ async def _pause_or_stop(action, player_id, superseded, echo_marker):
     """Run one pause/stop unless superseded, keeping its echo marker honest."""
     if superseded:
         return False
-    if echo_marker is not None:
-        # The echo can only follow the actual call, and it may arrive before
-        # the worker confirms the marker: commit it here, after the last
-        # supersession check. The suppression window starts at the call, not
-        # at marker creation, since connecting can take a while.
-        echo_marker.expires_at = time.time() + _ECHO_SUPPRESS_SECONDS
-        echo_marker.sent = True
+    _commit_echo_marker(echo_marker)
     # A failure here is ambiguous (the command may have reached MA), so the
     # marker is deliberately left committed; the worker lets it expire.
     await action(player_id)
     return True
+
+
+def _commit_echo_marker(echo_marker):
+    """Start the echo suppression window right before the MA call.
+
+    The echo can only follow the actual call, and it may arrive before the
+    worker confirms the marker, so it is committed here. The window starts at
+    the call, not at marker creation, since connecting can take a while.
+    """
+    if echo_marker is not None:
+        echo_marker.expires_at = time.time() + _ECHO_SUPPRESS_SECONDS
+        echo_marker.sent = True
 
 
 async def _send_command(
@@ -192,6 +198,7 @@ async def _send_command(
             # Not players.resume(): the alexa provider only overrides
             # play(), which is what speaks the AMAZON.ResumeIntent
             # utterance back into the device.
+            _commit_echo_marker(echo_marker)
             await client.players.play(player_id)
         else:
             raise ValueError(f"Unsupported MA command: {command}")
