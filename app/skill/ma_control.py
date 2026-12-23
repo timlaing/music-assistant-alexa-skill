@@ -108,25 +108,31 @@ def clear_ma_triggered(device_id, command, marker):
 
 
 def is_echo_of_ma_command(device_id, command):
-    """Check (and consume) whether this looks like the echo of our own MA command."""
+    """Check (and consume) whether this looks like the echo of our own MA command.
+
+    A pending marker (the command has not been sent yet) never matches: no
+    echo can exist before the MA call, so the request is genuine. The marker
+    is kept for the eventual send, unless a newer request or a remap has
+    superseded it.
+    """
     if not device_id:
         return False
     key = (device_id, command)
     with _recent_lock:
-        marker = _recent_ma_triggered.pop(key, None)
+        marker = _recent_ma_triggered.get(key)
     if marker is None or marker.expires_at < time.time():
         return False
-    if (
-        not marker.sent
-        and marker.ticket is not None
-        and (
+    if not marker.sent:
+        if marker.ticket is not None and (
             not playback_requests.current(marker.ticket)
             or device_mapping.get_player_for_device(device_id) != marker.ticket[0]
-        )
-    ):
-        # The command was never sent: a newer request (or a remap) superseded
-        # it, so this request must be allowed to reach MA.
+        ):
+            # Superseded before it was sent: drop it.
+            with _recent_lock:
+                _recent_ma_triggered.pop(key, None)
         return False
+    with _recent_lock:
+        _recent_ma_triggered.pop(key, None)
     return True
 
 

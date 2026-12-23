@@ -31,9 +31,19 @@ def test_mark_and_is_echo_edge_cases():
 
 
 def test_echo_marker_is_consumed_once():
-    ma_control.mark_ma_triggered("dev-y", "stop")
+    marker = ma_control.mark_ma_triggered("dev-y", "stop")
+    ma_control.confirm_ma_triggered("dev-y", "stop", marker)
     assert ma_control.is_echo_of_ma_command("dev-y", "stop") is True
     assert ma_control.is_echo_of_ma_command("dev-y", "stop") is False
+
+
+def test_pending_echo_marker_is_not_an_echo_and_is_kept():
+    marker = ma_control.mark_ma_triggered("dev-pending", "resume")
+    # No MA call has happened yet, so this cannot be its echo.
+    assert ma_control.is_echo_of_ma_command("dev-pending", "resume") is False
+    # The marker survives for the eventual send, which still suppresses it.
+    ma_control.confirm_ma_triggered("dev-pending", "resume", marker)
+    assert ma_control.is_echo_of_ma_command("dev-pending", "resume") is True
 
 
 def test_expired_echo_marker_is_not_an_echo(monkeypatch):
@@ -72,10 +82,11 @@ def test_sent_marker_survives_a_remap():
 def test_superseded_worker_cannot_replace_a_newer_marker():
     ticket = playback_requests.begin("player")
     # A newer request marks while the older worker is between check and mark.
-    ma_control.mark_ma_triggered("dev-race", "pause")
+    marker = ma_control.mark_ma_triggered("dev-race", "pause")
     playback_requests.begin("player")
     assert ma_control.mark_ma_triggered("dev-race", "pause", ticket) is None
-    # The newer marker is untouched and still suppresses its echo.
+    # The newer marker is untouched and still suppresses its echo once sent.
+    ma_control.confirm_ma_triggered("dev-race", "pause", marker)
     assert ma_control.is_echo_of_ma_command("dev-race", "pause") is True
 
 
@@ -89,9 +100,10 @@ def test_sent_marker_still_suppresses_after_a_newer_request():
 
 def test_clear_keeps_a_newer_workers_marker():
     first = ma_control.mark_ma_triggered("dev-own", "stop")
-    ma_control.mark_ma_triggered("dev-own", "stop")
+    replacement = ma_control.mark_ma_triggered("dev-own", "stop")
     ma_control.clear_ma_triggered("dev-own", "stop", first)
-    # The replacement marker still suppresses its own echo.
+    # The replacement marker still suppresses its own echo once sent.
+    ma_control.confirm_ma_triggered("dev-own", "stop", replacement)
     assert ma_control.is_echo_of_ma_command("dev-own", "stop") is True
 
 

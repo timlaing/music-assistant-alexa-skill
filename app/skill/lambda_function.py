@@ -281,18 +281,13 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
         # Alexa (issue #40): Music Assistant answers 404 for it once the
         # queue's flow session has streamed to the end, and playback of a
         # stale URL fails with no way to recover.
-        validate = True
+        validate, probe_timeout = True, None
         if not util.skip_url_validation():
-            reachable = util.validate_stream_url(url)
-            if reachable is True:
-                # Already proven reachable - don't HEAD it again in play().
-                validate = False
-            else:
-                url, validate, error = _refresh_unconfirmed_stream_url(
-                    handler_input, url, reachable
-                )
-                if error is not None:
-                    return error
+            url, validate, probe_timeout, error = _validate_or_refresh_stream_url(
+                handler_input, url
+            )
+            if error is not None:
+                return error
 
         _supersede_pending_playback(handler_input)
         return util.play(
@@ -302,6 +297,7 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
             response_builder=handler_input.response_builder,
             supports_apl=_supports_apl(handler_input),
             validate=validate,
+            probe_timeout=probe_timeout,
         )
 
 
@@ -475,15 +471,23 @@ _REFRESH_POLL_SECONDS = 0.25
 # the handler must answer within Alexa's 8 s deadline, falling back to the
 # stored URL rather than keeping the request open.
 _REFRESH_TOTAL_SECONDS = 5.0
+# Budget for everything the launch handler does before answering (probe,
+# refresh, fallback probe), leaving a margin under Alexa's 8 s deadline.
+_RESPONSE_BUDGET_SECONDS = 7.0
 
 
-def _refresh_stream_url(device_id, player_id):
-    """Refresh the stream URL, waiting at most _REFRESH_TOTAL_SECONDS.
+def _refresh_stream_url(device_id, player_id, timeout=_REFRESH_TOTAL_SECONDS):
+    """Refresh the stream URL, waiting at most `timeout` seconds.
 
-    The MA work runs in a daemon thread: when it overruns, the caller falls
-    back to the stored URL while the worker finishes on its own (its echo
-    marker bookkeeping stays correct either way).
+    The wait is also capped at _REFRESH_TOTAL_SECONDS. The MA work runs in a
+    daemon thread: when it overruns, the caller falls back to the stored URL
+    while the worker finishes on its own (its echo marker bookkeeping stays
+    correct either way).
     """
+    budget = max(0.0, min(timeout, _REFRESH_TOTAL_SECONDS))
+    if budget <= 0:
+        logger.warning("No time left to refresh the stream URL via MA resume")
+        return None
     result = {}
     finished = threading.Event()
 
@@ -494,7 +498,7 @@ def _refresh_stream_url(device_id, player_id):
             finished.set()
 
     threading.Thread(target=work, name="stream-refresh", daemon=True).start()
-    if not finished.wait(_REFRESH_TOTAL_SECONDS):
+    if not finished.wait(budget):
         logger.warning("Timed out refreshing the stream URL via MA resume")
         return None
     return result.get("url")
@@ -546,25 +550,34 @@ def _refresh_stream_url_blocking(device_id, player_id):
     return None
 
 
-def _refresh_unconfirmed_stream_url(handler_input, url, reachable):
-    """Try the MA refresh for a stream URL that could not be confirmed.
+def _validate_or_refresh_stream_url(handler_input, url):
+    """Probe `url`, refreshing via MA when it cannot be confirmed reachable.
 
-    `reachable` is validate_stream_url()'s result: False (stale) or None
-    (not probed because no MA host is configured). Returns
-    (url, validate, error_response): error_response is the pairing error when
-    an unmapped device's URL is definitively stale, otherwise None.
+    All steps share one response deadline so their sum stays inside Alexa's
+    timeout. Returns (url, validate, probe_timeout, error_response):
+    `probe_timeout` bounds the fallback probe in play(), and `error_response`
+    is the pairing error when an unmapped device's URL is definitively stale.
     """
+    deadline = time.monotonic() + _RESPONSE_BUDGET_SECONDS
+    reachable = util.validate_stream_url(
+        url, timeout=max(0.1, deadline - time.monotonic())
+    )
+    if reachable is True:
+        # Already proven reachable - don't HEAD it again in play().
+        return url, False, None, None
     _ = handler_input.attributes_manager.request_attributes["_"]
     logger.info("Stored stream URL not confirmed reachable; refreshing via MA resume")
     device_id = _device_id_from(handler_input)
     player_id = device_mapping.get_player_for_device(device_id)
     if player_id:
-        refreshed = _refresh_stream_url(device_id, player_id)
+        refreshed = _refresh_stream_url(
+            device_id, player_id, timeout=max(0.0, deadline - time.monotonic())
+        )
         if refreshed:
-            return refreshed, False, None
-        # Refresh failed: keep the stored URL and validate=True so play()
-        # speaks the usual reachability error instead of serving a 404 URL.
-        return url, True, None
+            return refreshed, False, None, None
+        remaining = max(0.0, deadline - time.monotonic())
+        # Only re-probe in play() when time remains for it.
+        return url, remaining > 0, remaining or None, None
     if reachable is False:
         logger.warning(
             "No MA player mapped for device_id=%s; cannot refresh stale URL",
@@ -573,7 +586,7 @@ def _refresh_unconfirmed_stream_url(handler_input, url, reachable):
         handler_input.response_builder.speak(
             _(data.DEVICE_NOT_MAPPED_MSG)
         ).set_should_end_session(True)
-        return url, True, handler_input.response_builder.response
+        return url, True, None, handler_input.response_builder.response
     # No probe occurred (no configured MA host) and the device is unmapped:
     # nothing to refresh. Keep the stored URL so APL playback, which supports
     # unmapped devices, still renders it; play() proceeds optimistically.
@@ -581,7 +594,7 @@ def _refresh_unconfirmed_stream_url(handler_input, url, reachable):
         "No MA player mapped for device_id=%s; skipping stale-URL refresh",
         _sanitize_log_value(device_id),
     )
-    return url, True, None
+    return url, True, None, None
 
 
 class NextOrPreviousIntentHandler(AbstractRequestHandler):

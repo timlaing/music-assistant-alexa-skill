@@ -91,12 +91,13 @@ def push_alexa_metadata(url):
     shared_store.set_alexa(payload)
 
 
-def validate_stream_url(url):
+def validate_stream_url(url, timeout=5):
     """HEAD the stream URL (streaming GET fallback) to see if it is reachable.
 
     Returns True when reachable (HTTP < 400), False when the probe failed,
-    and None when no probe could be made because no public MA host is
-    configured (the probe is restricted to that host, see below).
+    and None when the result is unconfirmed because no public MA host is
+    configured or the URL redirected (the probe is restricted to that host,
+    see below). `timeout` bounds each probe request in seconds.
 
     Used by play() before sending the Play directive, and by the launch/play
     handler to detect a stale flow URL (issue #40): Music Assistant answers
@@ -120,12 +121,12 @@ def validate_stream_url(url):
         (allowed.scheme, allowed.netloc, parsed.path, parsed.query, "")
     )
     try:
-        head_resp = requests.head(probe_url, allow_redirects=False, timeout=5)
+        head_resp = requests.head(probe_url, allow_redirects=False, timeout=timeout)
         resp = head_resp
         if head_resp.status_code >= 400:
             head_resp.close()
             resp = requests.get(
-                probe_url, stream=True, allow_redirects=False, timeout=5
+                probe_url, stream=True, allow_redirects=False, timeout=timeout
             )
 
         status_code = resp.status_code
@@ -153,12 +154,12 @@ def skip_url_validation():
     )
 
 
-def _validated_stream_url(url, response_builder, validate=True):
+def _validated_stream_url(url, response_builder, validate=True, probe_timeout=None):
     """Return (url, None) to keep playing, or (None, response) after speaking an error.
 
     With validate=False the caller has already checked reachability (the
     launch/play handler's stale-URL detection), so only hostname handling
-    runs here - no second HEAD request.
+    runs here - no second HEAD request. probe_timeout bounds that request.
     """
     try:
         hostname = get_ma_hostname(raise_on_http_scheme=True)
@@ -184,7 +185,10 @@ def _validated_stream_url(url, response_builder, validate=True):
         logging.info("Stream URL (validation skipped by caller): %s", url)
         return url, None
 
-    if validate_stream_url(url) is False:
+    if (
+        validate_stream_url(url, timeout=5 if probe_timeout is None else probe_timeout)
+        is False
+    ):
         response_builder.speak(
             "Sorry, I can't reach the audio file. Please check that your stream URL is internet accessible via HTTPS at the MA_HOSTNAME variable you provided."
         )
@@ -194,11 +198,21 @@ def _validated_stream_url(url, response_builder, validate=True):
     return url, None
 
 
-def play(url, offset, text, response_builder, supports_apl=False, validate=True):
+def play(
+    url,
+    offset,
+    text,
+    response_builder,
+    supports_apl=False,
+    validate=True,
+    probe_timeout=None,
+):
     if supports_apl and apl_enabled():
         add_apl(response_builder)
     else:
-        url, error = _validated_stream_url(url, response_builder, validate=validate)
+        url, error = _validated_stream_url(
+            url, response_builder, validate=validate, probe_timeout=probe_timeout
+        )
         if error is not None:
             return error
 
