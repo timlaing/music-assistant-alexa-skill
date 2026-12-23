@@ -1,9 +1,10 @@
 import os
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -660,6 +661,31 @@ def test_launch_refresh_timeout_speaks_reachability_error(monkeypatch):
     assert response["shouldEndSession"] is True
     # Consumes the play_refresh mark this test leaves behind.
     assert ma_control.is_echo_of_ma_command("echo-1", "play_refresh")
+
+
+def test_launch_refresh_is_bounded_by_total_deadline(monkeypatch):
+    device_mapping.set_player_for_device("echo-1", "ma-player")
+    monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
+    monkeypatch.setattr(handlers, "_REFRESH_TOTAL_SECONDS", 0.05)
+    monkeypatch.setattr(handlers, "_REFRESH_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(handlers, "_REFRESH_POLL_SECONDS", 0.01)
+    shared_store.set_ma({"streamUrl": STALE_URL, "title": "t"})
+    release = Event()
+
+    def slow_send(player, command, **_):
+        release.wait(1)
+        return True
+
+    monkeypatch.setattr(ma_control, "send_player_command", slow_send)
+    started = time.monotonic()
+    try:
+        response = invoke(event())
+    finally:
+        release.set()
+    # The handler answers without waiting for the stuck MA call.
+    assert time.monotonic() - started < 0.9
+    assert "can't reach the audio file" in response["outputSpeech"]["ssml"]
 
 
 def test_resume_swallows_play_refresh_echo_once():

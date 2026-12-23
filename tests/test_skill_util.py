@@ -226,6 +226,19 @@ def test_validate_stream_url_rejects_other_hosts_and_schemes(monkeypatch):
     assert util.validate_stream_url("ftp://streams.example.com/song.mp3") is False
 
 
+def test_validate_stream_url_does_not_follow_redirects(monkeypatch):
+    monkeypatch.setenv("MA_HOSTNAME", "https://streams.example.com/music")
+    calls = []
+
+    def head(url, **kwargs):
+        calls.append(kwargs)
+        return _FakeResp(302)
+
+    monkeypatch.setattr(util.requests, "head", head)
+    assert util.validate_stream_url("https://streams.example.com/song.mp3") is None
+    assert calls[0]["allow_redirects"] is False
+
+
 def test_validate_stream_url_probes_configured_host(monkeypatch):
     monkeypatch.setenv("MA_HOSTNAME", "https://streams.example.com/music")
     heads = []

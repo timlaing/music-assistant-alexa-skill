@@ -120,14 +120,21 @@ def validate_stream_url(url):
         (allowed.scheme, allowed.netloc, parsed.path, parsed.query, "")
     )
     try:
-        head_resp = requests.head(probe_url, allow_redirects=True, timeout=5)
+        head_resp = requests.head(probe_url, allow_redirects=False, timeout=5)
         resp = head_resp
         if head_resp.status_code >= 400:
             head_resp.close()
-            resp = requests.get(probe_url, stream=True, allow_redirects=True, timeout=5)
+            resp = requests.get(
+                probe_url, stream=True, allow_redirects=False, timeout=5
+            )
 
         status_code = resp.status_code
         resp.close()
+        if 300 <= status_code < 400:
+            # A redirect would send the probe to a host outside the
+            # configured MA host: report the URL as unconfirmed, never follow.
+            logging.warning("Audio URL redirected; not following: %s", probe_url)
+            return None
         if status_code >= 400:
             logging.error("Audio URL returned HTTP %s: %s", resp.status_code, probe_url)
             return False

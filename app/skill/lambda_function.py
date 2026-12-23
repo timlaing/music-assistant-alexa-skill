@@ -471,9 +471,36 @@ def _supersede_pending_playback(handler_input):
 # URL after asking it to resume, and the polling interval while waiting.
 _REFRESH_WAIT_SECONDS = 2.5
 _REFRESH_POLL_SECONDS = 0.25
+# Upper bound for the whole refresh (lock, connection, command and polling):
+# the handler must answer within Alexa's 8 s deadline, falling back to the
+# stored URL rather than keeping the request open.
+_REFRESH_TOTAL_SECONDS = 5.0
 
 
 def _refresh_stream_url(device_id, player_id):
+    """Refresh the stream URL, waiting at most _REFRESH_TOTAL_SECONDS.
+
+    The MA work runs in a daemon thread: when it overruns, the caller falls
+    back to the stored URL while the worker finishes on its own (its echo
+    marker bookkeeping stays correct either way).
+    """
+    result = {}
+    finished = threading.Event()
+
+    def work():
+        try:
+            result["url"] = _refresh_stream_url_blocking(device_id, player_id)
+        finally:
+            finished.set()
+
+    threading.Thread(target=work, name="stream-refresh", daemon=True).start()
+    if not finished.wait(_REFRESH_TOTAL_SECONDS):
+        logger.warning("Timed out refreshing the stream URL via MA resume")
+        return None
+    return result.get("url")
+
+
+def _refresh_stream_url_blocking(device_id, player_id):
     """Ask MA to resume `player_id` and return a freshly pushed URL.
 
     Music Assistant flow stream URLs are one-shot: once the queue's flow
