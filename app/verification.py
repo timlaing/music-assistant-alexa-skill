@@ -204,7 +204,7 @@ def _read_alexa_players(players_raw):
     """Shape raw players/all dicts into the store's player records (V6/V9)."""
     players = []
     for item in players_raw:
-        if item.get("provider") != "alexa":
+        if item.get("provider") not in ("alexa", "alexa_devices"):
             continue
         media = item.get("current_media")
         players.append(
@@ -236,9 +236,18 @@ async def _read_channel_state(server_url, token):
         # server_info is a property set by connect(), not a coroutine.
         info = client.server_info
         configs, providers_error = await _read_providers(client)
-        alexa_cfg = next(
-            (cfg for cfg in configs if getattr(cfg, "domain", None) == "alexa"), None
-        )
+        _alexa_domains = ("alexa", "alexa_devices")
+        alexa_candidates = [
+            cfg for cfg in configs if getattr(cfg, "domain", None) in _alexa_domains
+        ]
+        # Prefer an enabled, loaded provider (the new alexa_devices domain when
+        # the legacy alexa domain has been disabled) over a disabled one.
+        _enabled = [c for c in alexa_candidates if bool(getattr(c, "enabled", False))]
+        _pool = _enabled or alexa_candidates
+        _loaded = [
+            c for c in _pool if str(getattr(c, "status", "") or "").lower() == "loaded"
+        ]
+        alexa_cfg = (_loaded or _pool)[0] if _pool else None
         setup_keys, setup_error = await _read_setup_keys(client, alexa_cfg)
         players = _read_alexa_players(await client.send_command("players/all"))
     return {
