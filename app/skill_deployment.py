@@ -70,6 +70,7 @@ _CALLBACK_UNVERIFIED = (
 # Exact marker only this add-on returns on a code-less callback probe.
 # Prevents unrelated 400 JSON with "Sign-in expired" from passing as verified.
 _CALLBACK_PROBE_MARKER = "ma-callback-probe"
+DEFAULT_INVOCATION_NAME = "music assistant"
 
 
 class DeploymentError(Exception):
@@ -128,9 +129,11 @@ def settings():
             pem = validate_certificate(get_setting("SKILL_CERTIFICATE_PEM", ""))
         except SettingsError as exc:
             raise DeploymentError(str(exc)) from exc
-    invocation_name = (get_setting("INVOCATION_NAME", "music assistant") or "").strip()
+    invocation_name = (
+        get_setting("INVOCATION_NAME", DEFAULT_INVOCATION_NAME) or ""
+    ).strip()
     if not invocation_name:
-        invocation_name = "music assistant"
+        invocation_name = DEFAULT_INVOCATION_NAME
     return {
         "certificate_pem": pem,
         "endpoint": endpoint,
@@ -449,11 +452,7 @@ def _package_invocation(files, locale):
     return None
 
 
-def configure_package(files, manifest_path, config, existing):
-    files = copy.copy(files)
-    manifest = json.loads(files[manifest_path])["manifest"]
-    pub = manifest.setdefault("publishingInformation", {})
-    locale = config["locale"]
+def _configure_publishing(pub, locale, invocation_name, existing):
     locales = pub.setdefault("locales", {})
     if locale not in locales:
         template = json.loads((APP_DIR / SKILL_JSON_NAME).read_text())["manifest"][
@@ -463,7 +462,6 @@ def configure_package(files, manifest_path, config, existing):
         # back to the en-US entry so deployment still yields a complete
         # manifest instead of failing on a missing locale.
         locales[locale] = template.get(locale, template["en-US"])
-    invocation_name = (config.get("invocation_name") or "").strip() or "music assistant"
     if not existing:
         pub["locales"] = {locale: locales[locale]}
         locales[locale]["name"] = "Music Assistant"
@@ -476,6 +474,9 @@ def configure_package(files, manifest_path, config, existing):
     for publishing_locale in locales.values():
         publishing_locale["smallIconUri"] = ICON_URLS["small"]
         publishing_locale["largeIconUri"] = ICON_URLS["large"]
+
+
+def _configure_custom(manifest, config):
     custom = manifest.setdefault("apis", {}).setdefault("custom", {})
     endpoint = {"uri": config["endpoint"], "sslCertificateType": config["certificate"]}
     custom["endpoint"] = endpoint
@@ -492,6 +493,18 @@ def configure_package(files, manifest_path, config, existing):
     ):
         if not any(item.get("type") == interface for item in interfaces):
             interfaces.append({"type": interface})
+
+
+def configure_package(files, manifest_path, config, existing):
+    files = copy.copy(files)
+    manifest = json.loads(files[manifest_path])["manifest"]
+    pub = manifest.setdefault("publishingInformation", {})
+    locale = config["locale"]
+    configured_invocation = (config.get("invocation_name") or "").strip()
+    _configure_publishing(
+        pub, locale, configured_invocation or DEFAULT_INVOCATION_NAME, existing
+    )
+    _configure_custom(manifest, config)
     prefix = str(PurePosixPath(manifest_path).parent)
     prefix = "" if prefix == "." else prefix + "/"
     model_path = f"{prefix}interactionModels/custom/{locale}.json"
@@ -499,14 +512,12 @@ def configure_package(files, manifest_path, config, existing):
     # The configured invocation name overrides the bundled default so the
     # deployed skill and Music Assistant agree on the launch phrase.
     language = model["interactionModel"]["languageModel"]
-    configured_invocation = (config.get("invocation_name") or "").strip()
     if configured_invocation:
         language["invocationName"] = configured_invocation
     # The bundled model intentionally replaces this locale's intents/slots.
     files[model_path] = json.dumps(model).encode()
     files[manifest_path] = json.dumps({"manifest": manifest}).encode()
-    invocation_name = model["interactionModel"]["languageModel"]["invocationName"]
-    return files, manifest, invocation_name
+    return files, manifest, language["invocationName"]
 
 
 class DeploymentManager:

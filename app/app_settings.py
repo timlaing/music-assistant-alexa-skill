@@ -173,22 +173,25 @@ def _environment(key):
     return value
 
 
+def _load_saved_settings(path):
+    """Load saved settings, backfilling defaults and rejecting invalid files."""
+    values = json.loads(path.read_text())
+    if not isinstance(values, dict):
+        raise SettingsError("Saved settings are invalid; restore your settings backup.")
+    for key in DEFAULTS:
+        if key not in values:
+            values[key] = DEFAULTS[key]
+    if set(values) == set(DEFAULTS) - {"skill_certificate_pem"}:
+        values["skill_certificate_pem"] = ""
+    if set(values) != set(DEFAULTS):
+        raise SettingsError("Saved settings are invalid; restore your settings backup.")
+    return values
+
+
 class SettingsStore:
     def __init__(self, path):
         self.path = Path(path)
-        self.values = None
-        if self.path.exists():
-            self.values = json.loads(self.path.read_text())
-            if isinstance(self.values, dict):
-                for key in DEFAULTS:
-                    if key not in self.values:
-                        self.values[key] = DEFAULTS[key]
-                if set(self.values) == set(DEFAULTS) - {"skill_certificate_pem"}:
-                    self.values["skill_certificate_pem"] = ""
-            if not isinstance(self.values, dict) or set(self.values) != set(DEFAULTS):
-                raise SettingsError(
-                    "Saved settings are invalid; restore your settings backup."
-                )
+        self.values = _load_saved_settings(self.path) if self.path.exists() else None
 
     def snapshot(self):
         with _LOCK:
