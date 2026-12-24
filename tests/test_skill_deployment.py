@@ -190,6 +190,22 @@ def deployment(monkeypatch, tmp_path):
     return manager, fake
 
 
+def test_client_id_change_after_authorization_requires_reconnect(
+    deployment, monkeypatch
+):
+    manager, _ = deployment
+    url = manager.authorize("browser")
+    state = parse_qs(urlparse(url).query)["state"][0]
+    manager.accept_callback(state, "code")
+    manager.complete_authorization("browser")
+    assert manager.state["client_key"] == config_key()
+    # A later client-id change is detected after a reload.
+    monkeypatch.setenv("LWA_CLIENT_ID", "different-client")
+    restored = DeploymentManager(manager.path)
+    assert restored.state["client_key"] != config_key()
+    assert restored.public_status()["connected"] is False
+
+
 def deploy(manager, create=False):
     manager.prepare("vendor", "" if create else SKILL, create)
     manager.deploy(manager.state["review"]["id"])
@@ -1357,7 +1373,9 @@ def test_status_preserves_connected_deployment_with_invalid_current_settings(
         ({"ma_hostname": "https://other-streams.example.com"}, False),
         ({"skill_hostname": BASE_URL + "/different-prefix/"}, False),
         ({"lwa_client_id": "different-client"}, True),
-        ({"lwa_client_secret": "different-secret"}, True),
+        # The client secret is not part of the fingerprint (it must never be
+        # hashed into persisted state); it is validated at token exchange.
+        ({"lwa_client_secret": "different-secret"}, False),
         ({"skill_hostname": "https://different.example.com/ma-alexa-skill/"}, True),
     ],
 )
@@ -1712,7 +1730,7 @@ def test_reconciliation_rejects_changed_oauth_configuration_during_listing(
 
     def changed_listing(vendor):
         result = original(vendor)
-        monkeypatch.setenv("LWA_CLIENT_SECRET", "different-client-secret")
+        monkeypatch.setenv("LWA_CLIENT_ID", "different-client-id")
         return result
 
     monkeypatch.setattr(manager, "skills", changed_listing)
@@ -1816,7 +1834,7 @@ def test_stale_returned_code_does_not_block_reconnect(deployment, monkeypatch):
     url = manager.authorize("browser")
     state = parse_qs(urlparse(url).query)["state"][0]
     manager.accept_callback(state, "old-code")
-    monkeypatch.setenv("LWA_CLIENT_SECRET", "replacement-secret")
+    monkeypatch.setenv("LWA_CLIENT_ID", "replacement-client")
     manager.authorize("new-browser")
     assert "code" not in manager.state["oauth"]
 

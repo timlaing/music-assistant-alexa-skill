@@ -115,8 +115,9 @@ def _build_payload(intent, override):
     try:
         payload = json.loads(override) if isinstance(override, str) else override
         return payload, None
-    except Exception as e:
-        return None, (jsonify({"error": f"invalid override_payload JSON: {e}"}), 400)
+    except Exception:
+        current_app.logger.exception("Invalid override_payload JSON")
+        return None, (jsonify({"error": "invalid override_payload JSON"}), 400)
 
 
 def _set_application_ids(payload, skill_id):

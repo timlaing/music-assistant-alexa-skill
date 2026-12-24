@@ -177,6 +177,19 @@ def test_auth_health_and_idle_status(client):
     assert response.status_code != 200  # Missing Alexa signature must not be accepted.
 
 
+def test_intents_returns_generic_error_on_unexpected_failure(client, monkeypatch):
+    import alexa_api.alexa_routes as alexa_routes
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("internal detail")
+
+    monkeypatch.setattr(alexa_routes.json, "load", boom)
+    response = client.get("/alexa/intents", headers=AUTH)
+    assert response.status_code == 500
+    assert response.json["error"] == "Error loading intents"
+    assert "internal detail" not in response.get_data(as_text=True)
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -190,6 +203,22 @@ def test_auth_health_and_idle_status(client):
 )
 def test_invalid_push(client, payload):
     assert client.post("/ma/push-url", json=payload, headers=AUTH).status_code == 400
+
+
+def test_invalid_push_does_not_log_parser_details(client, monkeypatch, caplog):
+    from music_assistant_api import ma_routes
+
+    def invalid_url(*args):
+        raise ValueError("private parser detail")
+
+    monkeypatch.setattr(ma_routes, "rewrite_url", invalid_url)
+    response = client.post(
+        "/ma/push-url", json={"streamUrl": "https://example.com/stream"}, headers=AUTH
+    )
+    assert response.status_code == 400
+    assert response.json["error"] == "Invalid streamUrl or imageUrl"
+    assert "Rejected MA push payload with invalid URLs" in caplog.text
+    assert "private parser detail" not in caplog.text
 
 
 def test_push_play_does_not_overwrite_ma(client):
@@ -542,10 +571,11 @@ STALE_URL = "https://streams.example.com/music/flow/stale.mp3"
 FRESH_URL = "https://streams.example.com/music/flow/fresh.mp3"
 
 
-def test_launch_refreshes_stale_stream_url_via_ma_resume(monkeypatch):
+@pytest.mark.parametrize("reachable", [False, None])
+def test_launch_refreshes_stale_stream_url_via_ma_resume(monkeypatch, reachable):
     device_mapping.set_player_for_device("echo-1", "ma-player")
     monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
-    monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: reachable)
     monkeypatch.setattr(handlers, "_REFRESH_POLL_SECONDS", 0.01)
     monkeypatch.setattr(handlers, "_REFRESH_WAIT_SECONDS", 1)
     shared_store.set_ma({"streamUrl": STALE_URL, "title": "t"})
@@ -565,6 +595,16 @@ def test_launch_refreshes_stale_stream_url_via_ma_resume(monkeypatch):
     assert stream["url"] == FRESH_URL
     # Leaves a one-shot mark for the ResumeIntent echo MA sends back.
     assert ma_control.is_echo_of_ma_command("echo-1", "play_refresh")
+
+
+def test_launch_unmapped_device_plays_when_probe_is_unconfirmed(monkeypatch):
+    monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: None)
+    shared_store.set_ma({"streamUrl": FRESH_URL, "title": "t"})
+
+    response = invoke(event())
+
+    assert response["directives"][0]["audioItem"]["stream"]["url"] == FRESH_URL
 
 
 def test_launch_stale_url_unmapped_device_speaks_not_mapped(monkeypatch):
