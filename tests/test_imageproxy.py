@@ -293,7 +293,3 @@ def test_helper_content_type_and_headers():
     assert app_module._imageproxy_content_type("image/jpeg; q=0.8") == "image/jpeg"
     assert app_module._imageproxy_content_type("image/svg+xml") is None
     assert app_module._imageproxy_content_type(None) is None
-    assert app_module._imageproxy_response_headers("image/png") == {
-        "Content-Type": "image/png",
-        "Cache-Control": "public, max-age=86400",
-    }

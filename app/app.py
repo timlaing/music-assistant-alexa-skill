@@ -5,6 +5,7 @@ import os
 import re
 import threading
 import time
+from io import BytesIO
 from pathlib import Path
 
 import alexa_api as alexa_api
@@ -13,7 +14,16 @@ import swagger_ui as maa_swagger
 from app_settings import initialize
 from endpoints import devices_bp, invocations_bp, simulator_bp, status_bp
 from env_secrets import get_env_secret
-from flask import Flask, Response, g, jsonify, redirect, request, send_from_directory
+from flask import (
+    Flask,
+    Response,
+    g,
+    jsonify,
+    redirect,
+    request,
+    send_file,
+    send_from_directory,
+)
 
 # The SDK imports an unused DynamoDB client that still requires a region.
 # This internal compatibility default is not an application setting.
@@ -224,14 +234,6 @@ def _imageproxy_read_body(upstream, upstream_url):
     return b"".join(chunks)
 
 
-def _imageproxy_response_headers(content_type):
-    """Build safe response headers using the allowlisted MIME type."""
-    return {
-        "Content-Type": content_type,
-        "Cache-Control": "public, max-age=86400",
-    }
-
-
 def _imageproxy_upstream_response(upstream, upstream_url):
     """Convert a successful upstream connection into a validated artwork response."""
     if upstream.status_code != 200:
@@ -258,8 +260,7 @@ def _imageproxy_upstream_response(upstream, upstream_url):
         body = _imageproxy_read_body(upstream, upstream_url)
         if body is None:
             return Response("Artwork too large", status=502)
-    headers = _imageproxy_response_headers(content_type)
-    return Response(body, status=200, headers=headers)
+    return send_file(BytesIO(body), mimetype=content_type, max_age=86400)
 
 
 @app.route("/imageproxy/<image_id>", methods=["GET", "HEAD"])
