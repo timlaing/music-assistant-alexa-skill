@@ -139,96 +139,16 @@ app.wsgi_app = DispatcherMiddleware(
 app.wsgi_app = IngressMiddleware(app.wsgi_app)
 
 
-# Log mount information only when running the module as the main program
-@app.route("/imageproxy/<image_id>", methods=["GET", "HEAD"])
-def proxy_ma_artwork(image_id):
-    """Scoped read-only artwork proxy to serve MA /imageproxy/<hex> over SKILL_HOSTNAME."""
-    if not _imageproxy_enabled() or not _IMAGEPROXY_ID_RE.fullmatch(image_id):
-        return Response("Not found", status=404)
-
-    import requests as _requests
-
-    sess = getattr(_imageproxy_tls, "session", None)
-    if sess is None:
-        sess = _requests.Session()
-        _imageproxy_tls.session = sess
-
-    ma_base = (
-        os.environ.get("MA_IMAGE_BASE_URL", "http://127.0.0.1:8095").strip().rstrip("/")
-    )
-    if not (ma_base.startswith("http://") or ma_base.startswith("https://")):
-        return Response("Image proxy misconfigured", status=502)
-
-    safe_params = {}
-    raw_size = request.args.get("size", "").strip()
-    if raw_size.isdigit():
-        size_val = int(raw_size)
-        if 1 <= size_val <= 2048:
-            safe_params["size"] = str(size_val)
-    raw_fmt = request.args.get("fmt", "").strip().lower()
-    if raw_fmt in _IMAGEPROXY_ALLOWED_FMTS:
-        safe_params["fmt"] = raw_fmt
-
-    upstream_url = f"{ma_base}/imageproxy/{image_id}"
-    try:
-        with sess.get(
-            upstream_url,
-            params=safe_params,
-            timeout=5,
-            allow_redirects=False,
-            stream=True,
-        ) as upstream:
-            if upstream.status_code != 200:
-                app.logger.warning(
-                    "ImageProxy upstream %s returned %s",
-                    upstream_url,
-                    upstream.status_code,
-                )
-                return Response(
-                    "Upstream artwork unavailable",
-                    status=404 if upstream.status_code == 404 else 502,
-                )
-            content_type = upstream.headers.get("Content-Type", "")
-            if not content_type.lower().startswith("image/"):
-                app.logger.warning(
-                    "ImageProxy blocked non-image Content-Type %r from %s",
-                    content_type,
-                    upstream_url,
-                )
-                return Response("Invalid artwork content type", status=502)
-
-            chunks = []
-            total = 0
-            if request.method != "HEAD":
-                for chunk in upstream.iter_content(chunk_size=65536):
-                    if not chunk:
-                        continue
-                    total += len(chunk)
-                    if total > _IMAGEPROXY_MAX_BYTES:
-                        app.logger.warning(
-                            "ImageProxy response exceeded %s bytes for %s",
-                            _IMAGEPROXY_MAX_BYTES,
-                            upstream_url,
-                        )
-                        return Response("Artwork too large", status=502)
-                    chunks.append(chunk)
-
-            out_headers = {
-                "Content-Type": content_type,
-                "Cache-Control": "public, max-age=86400",
-            }
-            if request.method == "HEAD" and upstream.headers.get("Content-Length"):
-                out_headers["Content-Length"] = upstream.headers["Content-Length"]
-            return Response(b"".join(chunks), status=200, headers=out_headers)
-    except Exception as exc:
-        app.logger.warning("ImageProxy error fetching %s: %s", upstream_url, exc)
-        return Response("Upstream artwork fetch failed", status=502)
-
-
 _IMAGEPROXY_ID_RE = re.compile(r"^[0-9a-fA-F]{16,128}$")
 _IMAGEPROXY_PATH_RE = re.compile(r"^/imageproxy/[0-9a-fA-F]{16,128}$")
 _IMAGEPROXY_MAX_BYTES = 8 * 1024 * 1024
-_IMAGEPROXY_ALLOWED_FMTS = {"jpg", "jpeg", "png", "webp"}
+_IMAGEPROXY_ALLOWED_FMTS = frozenset({"jpg", "jpeg", "png", "webp"})
+_IMAGEPROXY_CONTENT_TYPES = (
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+)
 _imageproxy_tls = threading.local()
 
 
@@ -239,6 +159,138 @@ def _imageproxy_enabled():
         "yes",
         "on",
     )
+
+
+def _imageproxy_session():
+    """Return a thread-local requests.Session for upstream artwork fetches."""
+    import requests as _requests
+
+    sess = getattr(_imageproxy_tls, "session", None)
+    if sess is None:
+        sess = _requests.Session()
+        _imageproxy_tls.session = sess
+    return sess
+
+
+def _imageproxy_ma_base():
+    """Return the validated MA artwork base URL, or None if misconfigured."""
+    ma_base = (
+        os.environ.get("MA_IMAGE_BASE_URL", "http://127.0.0.1:8095").strip().rstrip("/")
+    )
+    if not ma_base.startswith(("http://", "https://")):
+        return None
+    return ma_base
+
+
+def _imageproxy_safe_params():
+    """Return only validated size/fmt query parameters to forward upstream."""
+    safe_params = {}
+    raw_size = request.args.get("size", "").strip()
+    if raw_size.isascii() and raw_size.isdigit():
+        size_val = int(raw_size)
+        if 1 <= size_val <= 2048:
+            safe_params["size"] = str(size_val)
+    raw_fmt = request.args.get("fmt", "").strip().lower()
+    if raw_fmt in _IMAGEPROXY_ALLOWED_FMTS:
+        safe_params["fmt"] = raw_fmt
+    return safe_params
+
+
+def _imageproxy_content_type(header_value):
+    """Return the allowlisted image MIME type for an upstream Content-Type."""
+    mime = (header_value or "").split(";", 1)[0].strip().lower()
+    for allowed in _IMAGEPROXY_CONTENT_TYPES:
+        if mime == allowed:
+            return allowed
+    return None
+
+
+def _imageproxy_read_body(upstream, upstream_url):
+    """Read upstream chunks up to _IMAGEPROXY_MAX_BYTES, or return None."""
+    chunks = []
+    total = 0
+    for chunk in upstream.iter_content(chunk_size=65536):
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > _IMAGEPROXY_MAX_BYTES:
+            app.logger.warning(
+                "ImageProxy response exceeded %s bytes for %s",
+                _IMAGEPROXY_MAX_BYTES,
+                upstream_url,
+            )
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _imageproxy_response_headers(content_type, upstream_headers, method):
+    """Build safe response headers using the allowlisted MIME type."""
+    headers = {
+        "Content-Type": content_type,
+        "Cache-Control": "public, max-age=86400",
+    }
+    if method == "HEAD":
+        length = upstream_headers.get("Content-Length", "").strip()
+        if length.isascii() and length.isdigit():
+            headers["Content-Length"] = str(int(length))
+    return headers
+
+
+def _imageproxy_upstream_response(upstream, upstream_url):
+    """Convert a successful upstream connection into a validated artwork response."""
+    if upstream.status_code != 200:
+        app.logger.warning(
+            "ImageProxy upstream %s returned %s",
+            upstream_url,
+            upstream.status_code,
+        )
+        return Response(
+            "Upstream artwork unavailable",
+            status=404 if upstream.status_code == 404 else 502,
+        )
+    content_type = _imageproxy_content_type(upstream.headers.get("Content-Type", ""))
+    if content_type is None:
+        app.logger.warning(
+            "ImageProxy blocked non-image Content-Type %r from %s",
+            upstream.headers.get("Content-Type", ""),
+            upstream_url,
+        )
+        return Response("Invalid artwork content type", status=502)
+    if request.method == "HEAD":
+        body = b""
+    else:
+        body = _imageproxy_read_body(upstream, upstream_url)
+        if body is None:
+            return Response("Artwork too large", status=502)
+    headers = _imageproxy_response_headers(
+        content_type, upstream.headers, request.method
+    )
+    return Response(body, status=200, headers=headers)
+
+
+@app.route("/imageproxy/<image_id>", methods=["GET", "HEAD"])
+def proxy_ma_artwork(image_id):
+    """Scoped read-only artwork proxy to serve MA /imageproxy/<hex> over SKILL_HOSTNAME."""
+    if not _imageproxy_enabled() or not _IMAGEPROXY_ID_RE.fullmatch(image_id):
+        return Response("Not found", status=404)
+    ma_base = _imageproxy_ma_base()
+    if ma_base is None:
+        return Response("Image proxy misconfigured", status=502)
+
+    upstream_url = f"{ma_base}/imageproxy/{image_id}"
+    try:
+        with _imageproxy_session().get(
+            upstream_url,
+            params=_imageproxy_safe_params(),
+            timeout=5,
+            allow_redirects=False,
+            stream=True,
+        ) as upstream:
+            return _imageproxy_upstream_response(upstream, upstream_url)
+    except Exception as exc:
+        app.logger.warning("ImageProxy error fetching %s: %s", upstream_url, exc)
+        return Response("Upstream artwork fetch failed", status=502)
 
 
 # Global basic auth for the app (protect everything except the root Alexa skill endpoint)

@@ -68,6 +68,86 @@ def test_replace_ip_in_url_delegates_to_rewrite():
     )
 
 
+@pytest.mark.parametrize("value", [None, "", 123, []])
+def test_rewrite_apl_image_url_passes_through_non_strings(value):
+    assert util.rewrite_apl_image_url(value) is value
+
+
+@pytest.mark.parametrize(
+    "skill_host",
+    [
+        "https://streams.example.com/music",
+        "https://streams.example.com/music/",
+        "http://streams.example.com/music",
+        "streams.example.com/music",
+        "\"'streams.example.com/music \"'",
+    ],
+)
+def test_rewrite_apl_image_url_prefers_skill_proxy(monkeypatch, skill_host):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "true")
+    monkeypatch.setenv("SKILL_HOSTNAME", skill_host)
+    url = "http://192.168.1.10:8095/imageproxy/0123456789abcdef?size=256&fmt=webp"
+    assert (
+        util.rewrite_apl_image_url(url)
+        == "https://streams.example.com/music/imageproxy/0123456789abcdef?size=256&fmt=webp"
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://192.168.1.10:8095/imageproxy/short",
+        "http://192.168.1.10:8095/imageproxy/0123456789abcdef/extra",
+        "http://192.168.1.10:8095/flow/song.mp3",
+    ],
+)
+def test_rewrite_apl_image_url_falls_back_for_non_proxy_urls(monkeypatch, url):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "true")
+    monkeypatch.setenv("SKILL_HOSTNAME", "https://streams.example.com/music")
+    assert util.rewrite_apl_image_url(url) == util.replace_ip_in_url(
+        url, "https://streams.example.com/music"
+    )
+
+
+def test_rewrite_apl_image_url_requires_skill_hostname(monkeypatch):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "true")
+    monkeypatch.setenv("SKILL_HOSTNAME", "")
+    url = "http://192.168.1.10:8095/imageproxy/0123456789abcdef"
+    assert util.rewrite_apl_image_url(url) == (
+        "https://streams.example.com/music/imageproxy/0123456789abcdef"
+    )
+
+
+def test_rewrite_apl_image_url_disabled_uses_ma_hostname(monkeypatch):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "false")
+    monkeypatch.setenv("SKILL_HOSTNAME", "https://streams.example.com/music")
+    url = "http://192.168.1.10:8095/imageproxy/0123456789abcdef"
+    assert util.rewrite_apl_image_url(url) == (
+        "https://streams.example.com/music/imageproxy/0123456789abcdef"
+    )
+
+
+def test_rewrite_apl_image_url_quotes_when_no_hostname_available(monkeypatch):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "false")
+    monkeypatch.setenv("SKILL_HOSTNAME", "")
+    monkeypatch.setenv("MA_HOSTNAME", "http://insecure.example.com")
+    assert util.rewrite_apl_image_url("https://x/cover art.jpg") == (
+        "https://x/cover%20art.jpg"
+    )
+
+
+def test_rewrite_apl_image_url_falls_back_when_hostname_raises(monkeypatch):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "false")
+
+    def boom(raise_on_http_scheme=True):
+        raise ValueError("bad host")
+
+    monkeypatch.setattr(util, "get_ma_hostname", boom)
+    assert util.rewrite_apl_image_url("https://x/cover art.jpg") == (
+        "https://x/cover%20art.jpg"
+    )
+
+
 def test_audio_data_returns_snapshot_and_swallows_errors(monkeypatch):
     import shared_store
 
