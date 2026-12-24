@@ -177,6 +177,7 @@ def deployment(monkeypatch, tmp_path):
     monkeypatch.setenv("SKILL_HOSTNAME", BASE_URL + "/ma-alexa-skill/")
     monkeypatch.setenv("LOCALE", "en-GB")
     monkeypatch.setenv("SKILL_CERTIFICATE_TYPE", "Trusted")
+    monkeypatch.setenv("SKILL_DEPLOYMENT_PATH", str(tmp_path / "state.json"))
     fake = Amazon()
     manager = DeploymentManager(tmp_path / "state.json", fake)
     manager.update(
@@ -881,6 +882,108 @@ def test_package_at_root_and_bundled_invocation(deployment):
     assert invocation == "music assistant"
 
 
+def test_configure_existing_package_updates_examples_only_on_rename(deployment):
+    """The existing-package path rewrites the selected locale's examples on rename."""
+    files = {"skill.json": (APP_DIR / "skill.json").read_bytes()}
+    files["interactionModels/custom/en-GB.json"] = (
+        APP_DIR / "models/en-GB.json"
+    ).read_bytes()
+    original_examples = json.loads(files["skill.json"])["manifest"][
+        "publishingInformation"
+    ]["locales"]["en-GB"]["examplePhrases"]
+    config = dict(settings(), invocation_name="music assistant")
+    prepared, _, invocation = configure_package(files, "skill.json", config, True)
+    assert invocation == "music assistant"
+    locale = json.loads(prepared["skill.json"])["manifest"]["publishingInformation"][
+        "locales"
+    ]["en-GB"]
+    assert locale["examplePhrases"] == original_examples
+    assert "name" in locale
+
+    renamed, _, invocation = configure_package(
+        files, "skill.json", dict(config, invocation_name="my radio"), True
+    )
+    locales = json.loads(renamed["skill.json"])["manifest"]["publishingInformation"][
+        "locales"
+    ]
+    assert invocation == "my radio"
+    assert locales["en-GB"]["examplePhrases"] == [
+        "Alexa, open my radio",
+        "Alexa, ask my radio to play",
+        "Alexa, play my radio",
+    ]
+    assert locales["en-US"]["examplePhrases"] == original_examples
+
+
+def test_rename_updates_existing_deployment_examples_and_live_invocation(
+    deployment, monkeypatch
+):
+    """A redeployed rename updates published examples and reports the live name."""
+    manager, amazon = deployment
+    monkeypatch.setenv("INVOCATION_NAME", "my radio")
+    deploy(manager)
+    assert manager.state["phase"] == "complete"
+    assert manager.state["live_invocation"] == "my radio"
+    locales = json.loads(amazon.files["skill-package/skill.json"])["manifest"][
+        "publishingInformation"
+    ]["locales"]
+    assert locales["en-GB"]["examplePhrases"] == [
+        "Alexa, open my radio",
+        "Alexa, ask my radio to play",
+        "Alexa, play my radio",
+    ]
+    assert locales["en-GB"]["name"] == "My personal radio"
+    assert locales["en-US"]["examplePhrases"] == [
+        "Alexa, open My Radio",
+        "Alexa, play My Radio",
+        "Alexa, ask My Radio to play",
+    ]
+    from app import app
+
+    assert (
+        app.test_client().get("/alexa/intents", headers=AUTH).json["invocationName"]
+        == "my radio"
+    )
+
+
+def test_saved_rename_reaches_intents_only_after_verified_deploy(
+    deployment, monkeypatch
+):
+    manager, _amazon = deployment
+    deploy(manager)
+    from app import app
+
+    client = app.test_client()
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"]
+        == "music assistant"
+    )
+    monkeypatch.setenv("INVOCATION_NAME", "my radio")
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"]
+        == "music assistant"
+    )
+    verified_finish = manager.finish
+
+    def failed_finish():
+        raise DeploymentError("import failed")
+
+    monkeypatch.setattr(manager, "finish", failed_finish)
+    manager.prepare("vendor", SKILL, False)
+    with pytest.raises(DeploymentError, match="import failed"):
+        manager.deploy(manager.state["review"]["id"])
+    # The last verified name stays live until Amazon confirms the new one.
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"]
+        == "music assistant"
+    )
+    monkeypatch.setattr(manager, "finish", verified_finish)
+    manager.finish()
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "my radio"
+    )
+
+
 def test_corrupt_uploaded_model_cannot_report_success(deployment):
     manager, amazon = deployment
     original = amazon.request
@@ -1212,32 +1315,38 @@ def test_real_deployment_round_trips_every_bundled_locale_then_reverts(
     assert model["invocationName"] == "music assistant"
 
 
-def test_deployment_clears_live_invocation_until_amazon_reconfirms(
+def test_deployment_keeps_last_verified_invocation_until_amazon_reconfirms(
     deployment, monkeypatch
 ):
-    """The stale name must not survive the window before re-verification."""
+    """A pending or failed rename must keep the last name Alexa accepts."""
     manager, _amazon = deployment
+    monkeypatch.setenv("INVOCATION_NAME", "my radio")
     deploy(manager)
-    assert manager.state["live_invocation"] == "music assistant"
+    assert manager.state["live_invocation"] == "my radio"
     verified_finish = manager.finish
 
     def interrupted():
         raise DeploymentError("interrupted before package verification")
 
-    # Amazon accepts the new import, then the worker stops before
-    # _verify_deployed_package() records the exported invocation: V12 must
-    # report the live value as unknown rather than the previous name.
+    monkeypatch.setenv("INVOCATION_NAME", "new radio")
     monkeypatch.setattr(manager, "finish", interrupted)
     manager.prepare("vendor", SKILL, False)
     with pytest.raises(DeploymentError, match="interrupted"):
         manager.deploy(manager.state["review"]["id"])
     assert manager.state["deployed_settings"]["locale"] == "en-GB"
-    assert manager.state["live_invocation"] is None
+    # Still "my radio": "new radio" has not been confirmed by Amazon's export.
+    assert manager.state["live_invocation"] == "my radio"
+    from app import app
 
-    # Resuming the deployment records what Amazon actually serves again.
+    assert (
+        app.test_client().get("/alexa/intents", headers=AUTH).json["invocationName"]
+        == "my radio"
+    )
+
+    # Resuming the deployment records what Amazon actually serves now.
     monkeypatch.setattr(manager, "finish", verified_finish)
     manager.finish()
-    assert manager.state["live_invocation"] == "music assistant"
+    assert manager.state["live_invocation"] == "new radio"
 
 
 def test_deploy_stores_materialized_icons_on_first_import(deployment):

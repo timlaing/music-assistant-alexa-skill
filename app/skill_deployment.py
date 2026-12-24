@@ -70,6 +70,7 @@ _CALLBACK_UNVERIFIED = (
 # Exact marker only this add-on returns on a code-less callback probe.
 # Prevents unrelated 400 JSON with "Sign-in expired" from passing as verified.
 _CALLBACK_PROBE_MARKER = "ma-callback-probe"
+DEFAULT_INVOCATION_NAME = "music assistant"
 
 
 class DeploymentError(Exception):
@@ -128,12 +129,18 @@ def settings():
             pem = validate_certificate(get_setting("SKILL_CERTIFICATE_PEM", ""))
         except SettingsError as exc:
             raise DeploymentError(str(exc)) from exc
+    invocation_name = (
+        get_setting("INVOCATION_NAME", DEFAULT_INVOCATION_NAME) or ""
+    ).strip()
+    if not invocation_name:
+        invocation_name = DEFAULT_INVOCATION_NAME
     return {
         "certificate_pem": pem,
         "endpoint": endpoint,
         "locale": locale,
         "certificate": certificate,
         "apl": get_setting("ENABLE_APL", "false").lower() in ("true", "1", "yes", "on"),
+        "invocation_name": invocation_name,
     }
 
 
@@ -445,11 +452,15 @@ def _package_invocation(files, locale):
     return None
 
 
-def configure_package(files, manifest_path, config, existing):
-    files = copy.copy(files)
-    manifest = json.loads(files[manifest_path])["manifest"]
-    pub = manifest.setdefault("publishingInformation", {})
-    locale = config["locale"]
+def _example_phrases(invocation_name):
+    return [
+        f"Alexa, open {invocation_name}",
+        f"Alexa, ask {invocation_name} to play",
+        f"Alexa, play {invocation_name}",
+    ]
+
+
+def _configure_publishing(pub, locale, invocation_name, existing, renamed=False):
     locales = pub.setdefault("locales", {})
     if locale not in locales:
         template = json.loads((APP_DIR / SKILL_JSON_NAME).read_text())["manifest"][
@@ -462,15 +473,14 @@ def configure_package(files, manifest_path, config, existing):
     if not existing:
         pub["locales"] = {locale: locales[locale]}
         locales[locale]["name"] = "Music Assistant"
-        if locale.startswith("en-"):
-            locales[locale]["examplePhrases"] = [
-                "Alexa, open music assistant",
-                "Alexa, ask music assistant to play",
-                "Alexa, play music assistant",
-            ]
+    if locale.startswith("en-") and (renamed or not existing):
+        locales[locale]["examplePhrases"] = _example_phrases(invocation_name)
     for publishing_locale in locales.values():
         publishing_locale["smallIconUri"] = ICON_URLS["small"]
         publishing_locale["largeIconUri"] = ICON_URLS["large"]
+
+
+def _configure_custom(manifest, config):
     custom = manifest.setdefault("apis", {}).setdefault("custom", {})
     endpoint = {"uri": config["endpoint"], "sslCertificateType": config["certificate"]}
     custom["endpoint"] = endpoint
@@ -487,15 +497,41 @@ def configure_package(files, manifest_path, config, existing):
     ):
         if not any(item.get("type") == interface for item in interfaces):
             interfaces.append({"type": interface})
+
+
+def configure_package(files, manifest_path, config, existing):
+    files = copy.copy(files)
+    manifest = json.loads(files[manifest_path])["manifest"]
+    pub = manifest.setdefault("publishingInformation", {})
+    locale = config["locale"]
+    configured_invocation = (config.get("invocation_name") or "").strip()
+    previous_invocation = _package_invocation(files, locale) if existing else None
+    renamed = bool(
+        existing
+        and previous_invocation
+        and previous_invocation != configured_invocation
+    )
+    _configure_publishing(
+        pub,
+        locale,
+        configured_invocation or DEFAULT_INVOCATION_NAME,
+        existing,
+        renamed,
+    )
+    _configure_custom(manifest, config)
     prefix = str(PurePosixPath(manifest_path).parent)
     prefix = "" if prefix == "." else prefix + "/"
     model_path = f"{prefix}interactionModels/custom/{locale}.json"
     model = _configured_model(locale)
+    # The configured invocation name overrides the bundled default so the
+    # deployed skill and Music Assistant agree on the launch phrase.
+    language = model["interactionModel"]["languageModel"]
+    if configured_invocation:
+        language["invocationName"] = configured_invocation
     # The bundled model intentionally replaces this locale's intents/slots.
     files[model_path] = json.dumps(model).encode()
     files[manifest_path] = json.dumps({"manifest": manifest}).encode()
-    invocation_name = model["interactionModel"]["languageModel"]["invocationName"]
-    return files, manifest, invocation_name
+    return files, manifest, language["invocationName"]
 
 
 class DeploymentManager:
@@ -1123,9 +1159,9 @@ class DeploymentManager:
             vendor_id=review["vendor"],
             creation_unknown=False,
             deployed_settings=review["settings"],
-            # Unknown until Amazon's export confirms it: the previous value
-            # must not outlive the window before _verify_deployed_package().
-            live_invocation=None,
+            # Keep the last verified invocation while the new name is pending
+            # or fails: Alexa still serves that name until Amazon's export
+            # confirms the replacement in _verify_deployed_package().
             import_path=None,
             verified_at=None,
             package_mismatch=None,
@@ -1495,6 +1531,26 @@ class DeploymentManager:
             import_unknown=False,
             package_mismatch=None,
         )
+
+
+def deployment_invocation():
+    """Return (verified live invocation, whether a deployment exists).
+
+    Only Amazon's export confirms what Alexa accepts. A pending or failed
+    rename keeps the last verified name until the export confirms the
+    replacement, so /alexa/intents never advertises an unaccepted name.
+    """
+    try:
+        path = os.environ.get("SKILL_DEPLOYMENT_PATH", "/data/skill-deployment.json")
+        state = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    live = state.get("live_invocation")
+    if isinstance(live, str) and live.strip():
+        return live.strip(), True
+    return None, bool(state.get("skill_id"))
 
 
 def manager():

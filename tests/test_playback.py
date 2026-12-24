@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -175,6 +176,58 @@ def test_auth_health_and_idle_status(client):
     )
     response = client.post("/", json=event())
     assert response.status_code != 200  # Missing Alexa signature must not be accepted.
+
+
+def test_intents_reports_only_verified_invocation_for_existing_deployment(
+    client, monkeypatch, tmp_path
+):
+    """A saved name must not be advertised until Amazon verifies the package."""
+    path = tmp_path / "skill-deployment.json"
+    monkeypatch.setenv("SKILL_DEPLOYMENT_PATH", str(path))
+    monkeypatch.setenv("INVOCATION_NAME", "my radio")
+
+    def state(**values):
+        path.write_text(json.dumps(values))
+
+    # An existing deployment advertises the live name, not the saved name.
+    state(skill_id="amzn1.ask.skill.personal", live_invocation="music assistant")
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"]
+        == "music assistant"
+    )
+
+    # A pending or failed rename keeps the last verified name (a second rename
+    # must not fall back to the bundled name while Amazon still serves "my radio").
+    state(skill_id="amzn1.ask.skill.personal", live_invocation="my radio")
+    monkeypatch.setenv("INVOCATION_NAME", "new radio")
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "my radio"
+    )
+
+    # After verification, the new name is live.
+    state(skill_id="amzn1.ask.skill.personal", live_invocation="new radio")
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "new radio"
+    )
+
+    # Before the first deployment, the configured name prepares the new skill.
+    path.unlink()
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "new radio"
+    )
+    path.write_text("not json")
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "new radio"
+    )
+    path.write_text("[]")
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "new radio"
+    )
+    state(live_invocation=42, skill_id="amzn1.ask.skill.personal")
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"]
+        == "ask music assistant to"
+    )
 
 
 def test_intents_returns_generic_error_on_unexpected_failure(client, monkeypatch):

@@ -8,8 +8,30 @@ import shared_store
 from skill_id_store import get_skill_id
 from app_settings import get_setting
 from flask import jsonify, request
+from skill_deployment import deployment_invocation
 
 logger = logging.getLogger(__name__)
+
+
+def _effective_invocation(language_model):
+    """Return the invocation Alexa has accepted, or the configured next one."""
+    live_name, deployed = deployment_invocation()
+    if live_name:
+        return live_name
+    if deployed:
+        # No verified live name: never advertise a pending or failed rename.
+        return language_model.get("invocationName")
+    return (get_setting("INVOCATION_NAME", "") or "").strip() or language_model.get(
+        "invocationName"
+    )
+
+
+def _intent_utterances(language_model):
+    return [
+        {"intent": intent.get("intent"), "utterances": intent.get("utterances", [])}
+        for intent in language_model.get("intents", [])
+        if intent.get("intent")
+    ]
 
 
 def register_routes(bp):
@@ -55,21 +77,11 @@ def register_routes(bp):
                 language_model = data.get("interactionModel", {}).get(
                     "languageModel", {}
                 )
-                invocation_name = language_model.get("invocationName")
-                intent_list = language_model.get("intents", [])
-                intents_with_utterances = [
-                    {
-                        "intent": intent.get("intent"),
-                        "utterances": intent.get("utterances", []),
-                    }
-                    for intent in intent_list
-                    if intent.get("intent")
-                ]
                 return jsonify(
                     {
                         "locale": locale,
-                        "invocationName": invocation_name,
-                        "intents": intents_with_utterances,
+                        "invocationName": _effective_invocation(language_model),
+                        "intents": _intent_utterances(language_model),
                         "skillId": get_skill_id() or None,
                     }
                 )
