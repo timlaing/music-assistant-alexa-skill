@@ -238,6 +238,29 @@ def test_external_artwork_preserved(client):
     assert shared_store.get_ma()["imageUrl"] == "https://cdn.example.com/cover.jpg"
 
 
+def test_external_artwork_host_preserved_in_play_metadata(client):
+    assert push(client, imageUrl="https://art.example/record.jpg").status_code == 200
+    directive = invoke(event())["directives"][0]
+    assert directive["type"] == "AudioPlayer.Play"
+    assert (
+        directive["audioItem"]["metadata"]["art"]["sources"][0]["url"]
+        == "https://art.example/record.jpg"
+    )
+
+
+def test_internal_artwork_rewritten_in_play_metadata(client):
+    assert (
+        push(client, imageUrl="http://ma.local:8095/imageproxy/art.jpg").status_code
+        == 200
+    )
+    directive = invoke(event())["directives"][0]
+    assert directive["type"] == "AudioPlayer.Play"
+    assert (
+        directive["audioItem"]["metadata"]["art"]["sources"][0]["url"]
+        == "https://streams.example.com/music/imageproxy/art.jpg"
+    )
+
+
 @pytest.mark.parametrize(
     "url",
     [

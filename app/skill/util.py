@@ -12,6 +12,7 @@ from ask_sdk_model.interfaces.alexa.presentation.apl import (
 )
 from ask_sdk_model.interfaces.audioplayer import (
     AudioItem,
+    AudioItemMetadata,
     ClearBehavior,
     ClearQueueDirective,
     PlayBehavior,
@@ -22,6 +23,8 @@ from ask_sdk_model.interfaces.audioplayer import (
 
 from . import data
 from .apl import add_apl
+from ask_sdk_model.interfaces.display import Image as DisplayImage
+from ask_sdk_model.interfaces.display import ImageInstance
 
 
 def apl_enabled():
@@ -190,6 +193,50 @@ def _validated_stream_url(url, response_builder, validate=True):
     return url, None
 
 
+def _get_metadata_info():
+    """Return the latest MA push info, falling back to audio_data()."""
+    for getter in (data.get_info, audio_data):
+        try:
+            info = getter()
+            if info:
+                return info
+        except Exception:
+            logging.debug("Could not read audio metadata from %s", getter.__name__)
+    return None
+
+
+def _build_cover_art(image_url):
+    """Build a DisplayImage from the already-normalized metadata URL, or None.
+
+    pushed_image() has already rewritten MA-hosted artwork to the public HTTPS
+    base while leaving provider-hosted artwork on its own host; rewriting it
+    again here would point provider artwork at the MA hostname.
+    """
+    if isinstance(image_url, str) and image_url.startswith("https://"):
+        return DisplayImage(sources=[ImageInstance(url=image_url)])
+    return None
+
+
+def _build_audio_metadata():
+    """Build an AudioItemMetadata from the latest MA push, or None when empty."""
+    info = _get_metadata_info()
+    if not info:
+        return None
+
+    title = info.get("primaryText") or None
+    subtitle = info.get("secondaryText") or None
+    art = _build_cover_art(info.get("coverImageSource"))
+
+    if title is None and subtitle is None and art is None:
+        return None
+
+    try:
+        return AudioItemMetadata(title=title, subtitle=subtitle, art=art)
+    except Exception:
+        logging.exception("Failed to build audio metadata")
+        return None
+
+
 def play(url, offset, text, response_builder, supports_apl=False, validate=True):
     if supports_apl and apl_enabled():
         add_apl(response_builder)
@@ -197,6 +244,8 @@ def play(url, offset, text, response_builder, supports_apl=False, validate=True)
         url, error = _validated_stream_url(url, response_builder, validate=validate)
         if error is not None:
             return error
+
+        metadata = _build_audio_metadata()
 
         response_builder.add_directive(
             PlayDirective(
@@ -207,7 +256,8 @@ def play(url, offset, text, response_builder, supports_apl=False, validate=True)
                         url=url,
                         offset_in_milliseconds=offset,
                         expected_previous_token=None,
-                    )
+                    ),
+                    metadata=metadata,
                 ),
             )
         )

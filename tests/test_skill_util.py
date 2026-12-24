@@ -438,3 +438,152 @@ def test_schedule_apl_refresh_swallows_errors(monkeypatch):
     monkeypatch.setattr(util, "ExecuteCommandsDirective", boom)
     builder = _builder()
     util.schedule_apl_refresh(builder)  # must not raise
+
+
+def _set_push(title="Song", subtitle="Artist - Album", cover="https://x/cover.jpg"):
+    data._request_info.set(
+        {
+            "primaryText": title,
+            "secondaryText": subtitle,
+            "coverImageSource": cover,
+        }
+    )
+
+
+def test_build_audio_metadata_preserves_external_artwork_host():
+    import shared_store
+
+    shared_store.set_ma(
+        {
+            "streamUrl": "https://music.example/flow/song.mp3",
+            "title": "Song",
+            "artist": "Artist",
+            "album": "Album",
+            "imageUrl": "https://art.example/record.jpg",
+        }
+    )
+    metadata = util._build_audio_metadata()
+    assert metadata.title == "Song"
+    assert metadata.subtitle == "Artist - Album"
+    assert metadata.art.sources[0].url == "https://art.example/record.jpg"
+
+
+def test_build_audio_metadata_uses_already_normalized_ma_artwork(monkeypatch):
+    import shared_store
+    from music_assistant_api import ma_routes
+
+    monkeypatch.setenv("MA_HOSTNAME", "https://music.example/music")
+    raw_stream = "http://192.168.1.5:8097/flow/song.mp3"
+    image = ma_routes.pushed_image(
+        {"imageUrl": "http://192.168.1.5:8095/imageproxy/art.jpg"},
+        raw_stream,
+        "https://music.example/music",
+    )
+    shared_store.set_ma({"title": "Song", "imageUrl": image})
+    metadata = util._build_audio_metadata()
+    assert metadata.art.sources[0].url == (
+        "https://music.example/music/imageproxy/art.jpg"
+    )
+
+
+def test_build_audio_metadata_without_cover():
+    _set_push(title="Song", subtitle="Artist", cover="")
+    metadata = util._build_audio_metadata()
+    assert metadata.title == "Song"
+    assert metadata.subtitle == "Artist"
+    assert metadata.art is None
+
+
+def test_build_audio_metadata_ignores_non_https_cover():
+    _set_push(title="Song", subtitle=None, cover="http://x/cover.jpg")
+    metadata = util._build_audio_metadata()
+    assert metadata.title == "Song"
+    assert metadata.subtitle is None
+    assert metadata.art is None
+
+
+def test_build_audio_metadata_returns_none_for_empty_info():
+    data._request_info.set(
+        {"primaryText": "", "secondaryText": None, "coverImageSource": ""}
+    )
+    assert util._build_audio_metadata() is None
+
+
+def test_build_audio_metadata_returns_none_without_any_info(monkeypatch):
+    monkeypatch.setattr(data, "get_info", lambda: {})
+    monkeypatch.setattr(util, "audio_data", lambda: None)
+    assert util._build_audio_metadata() is None
+
+
+def test_get_metadata_info_swallows_getter_errors(monkeypatch):
+    def boom():
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr(data, "get_info", boom)
+    monkeypatch.setattr(util, "audio_data", boom)
+    assert util._get_metadata_info() is None
+
+
+def test_build_audio_metadata_falls_back_to_audio_data(monkeypatch):
+    def boom():
+        raise RuntimeError("info unavailable")
+
+    monkeypatch.setattr(data, "get_info", boom)
+    monkeypatch.setattr(
+        util,
+        "audio_data",
+        lambda: {
+            "primaryText": "Fallback Song",
+            "secondaryText": "Fallback Artist",
+            "coverImageSource": "",
+        },
+    )
+    metadata = util._build_audio_metadata()
+    assert metadata.title == "Fallback Song"
+    assert metadata.subtitle == "Fallback Artist"
+    assert metadata.art is None
+
+
+def test_build_audio_metadata_handles_non_string_cover():
+    _set_push(title="Song", subtitle=None, cover=12345)
+    assert util._build_audio_metadata().art is None
+
+
+def test_build_audio_metadata_handles_construction_errors(monkeypatch):
+    _set_push(title="Song")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("model down")
+
+    monkeypatch.setattr(util, "AudioItemMetadata", boom)
+    assert util._build_audio_metadata() is None
+
+
+def test_play_attaches_audio_item_metadata_with_external_artwork(monkeypatch):
+    import shared_store
+
+    monkeypatch.setenv("MA_HOSTNAME", "https://music.example/music")
+    shared_store.set_ma(
+        {
+            "streamUrl": "https://music.example/music/flow/song.mp3",
+            "title": "Song",
+            "artist": "Artist",
+            "album": "Album",
+            "imageUrl": "https://art.example/record.jpg",
+        }
+    )
+    response = util.play(
+        "https://music.example/music/flow/song.mp3", 0, None, _builder()
+    )
+    metadata = _as_dict(response)["directives"][0]["audio_item"]["metadata"]
+    assert metadata["title"] == "Song"
+    assert metadata["subtitle"] == "Artist - Album"
+    assert metadata["art"]["sources"][0]["url"] == "https://art.example/record.jpg"
+
+
+def test_play_without_push_info_has_no_metadata(monkeypatch):
+    monkeypatch.setenv("MA_HOSTNAME", "https://streams.example.com/music")
+    response = util.play(
+        "https://streams.example.com/music/song.mp3", 0, None, _builder()
+    )
+    assert _as_dict(response)["directives"][0]["audio_item"]["metadata"] is None
