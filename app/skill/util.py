@@ -193,37 +193,43 @@ def _validated_stream_url(url, response_builder, validate=True):
     return url, None
 
 
+def _get_metadata_info():
+    """Return the latest MA push info, falling back to audio_data()."""
+    for getter in (data.get_info, audio_data):
+        try:
+            info = getter()
+            if info:
+                return info
+        except Exception:
+            logging.debug("Could not read audio metadata from %s", getter.__name__)
+    return None
+
+
+def _build_cover_art(image_url, hostname):
+    """Build a DisplayImage from a cover URL, or None when unusable."""
+    if not image_url:
+        return None
+    try:
+        if hostname:
+            image_url = replace_ip_in_url(image_url, hostname)
+        if isinstance(image_url, str) and image_url.startswith("https://"):
+            return DisplayImage(sources=[ImageInstance(url=image_url)])
+    except Exception:
+        logging.exception("Error while normalizing cover artwork URL")
+    return None
+
+
 def _build_audio_metadata(hostname=None):
     """Build an AudioItemMetadata from the latest MA push, or None when empty."""
     if hostname is None:
         hostname = get_ma_hostname(raise_on_http_scheme=False)
-    info = None
-    try:
-        info = data.get_info()
-    except Exception:
-        info = None
-    if not info:
-        try:
-            info = audio_data()
-        except Exception:
-            info = None
+    info = _get_metadata_info()
     if not info:
         return None
 
     title = info.get("primaryText") or None
     subtitle = info.get("secondaryText") or None
-    image_url = info.get("coverImageSource") or ""
-
-    art = None
-    if image_url:
-        try:
-            if hostname:
-                image_url = replace_ip_in_url(image_url, hostname)
-            if isinstance(image_url, str) and image_url.startswith("https://"):
-                art = DisplayImage(sources=[ImageInstance(url=image_url)])
-        except Exception:
-            logging.exception("Error while normalizing cover artwork URL")
-            art = None
+    art = _build_cover_art(info.get("coverImageSource") or "", hostname)
 
     if title is None and subtitle is None and art is None:
         return None
@@ -285,106 +291,128 @@ def _is_response_builder(obj):
     return hasattr(obj, "add_directive") and hasattr(obj, "response")
 
 
-def play_later(*args, **kwargs):
-    """Enqueue the next stream without interrupting the one now playing.
+def _pop_response_builder(positional):
+    """Remove and return a response builder from positional args, if present."""
+    for i, item in enumerate(positional):
+        if _is_response_builder(item):
+            return positional.pop(i), positional
+    return None, positional
 
-    Called from AudioPlayer.PlaybackNearlyFinished. Also used as a "play later"
-    directive builder. Attaches AudioItemMetadata when available.
+
+def _parse_play_later_positionals(positional, url, expected_previous_token, offset):
+    """Extract prototype-style token/offset from remaining positional args.
+
+    A string that is not the URL becomes expected_previous_token (used for
+    ENQUEUE chaining); a number becomes offset. text/supports_apl are accepted
+    for API parity but unused: Alexa rejects outputSpeech/shouldEndSession on
+    PlaybackNearlyFinished.
     """
-    url = kwargs.get("url")
-    response_builder = kwargs.get("response_builder")
-    expected_previous_token = kwargs.get(
-        "expected_previous_token",
-        kwargs.get(
-            "expectedPreviousToken",
-            kwargs.get("current_token", kwargs.get("token", None)),
-        ),
-    )
-    offset = kwargs.get("offset", 0)
-    # text/supports_apl are accepted for API parity but intentionally unused:
-    # Alexa rejects outputSpeech/shouldEndSession on PlaybackNearlyFinished.
-    _ = kwargs.get("text", None)
-    _ = kwargs.get("supports_apl", False)
-    _ = kwargs.get("validate", True)
-
-    positional = list(args)
-    if url is None and positional:
-        url = positional.pop(0)
-
-    # Find a response builder among positional args.
-    if response_builder is None:
-        for i, item in enumerate(positional):
-            if _is_response_builder(item):
-                response_builder = positional.pop(i)
-                break
-
-    # Remaining positional handling:
-    # - prototype style: expected_previous_token may follow as a str.
-    # - play-like style: offset (int), text (str/None), then builder (already found).
-    for item in list(positional):
+    remaining = []
+    for item in positional:
         if isinstance(item, str) and item != url and expected_previous_token is None:
-            # Could be a token or text; treat as expected_previous_token for
-            # ENQUEUE chaining. Text is not used in play_later responses.
             expected_previous_token = item
-            positional.remove(item)
         elif isinstance(item, (int, float)) and not isinstance(item, bool):
             try:
                 offset = int(item)
             except (TypeError, ValueError):
-                pass
-            positional.remove(item)
+                logging.debug("Ignoring invalid play_later offset: %r", item)
+        else:
+            remaining.append(item)
+    return expected_previous_token, offset, remaining
 
+
+def _extract_play_later_args(args, kwargs):
+    """Normalize play_later's positional and keyword calling conventions."""
+    url = kwargs.get("url")
+    response_builder = kwargs.get("response_builder")
+    expected_previous_token = None
+    for key in (
+        "expected_previous_token",
+        "expectedPreviousToken",
+        "current_token",
+        "token",
+    ):
+        if kwargs.get(key) is not None:
+            expected_previous_token = kwargs[key]
+            break
+    offset = kwargs.get("offset", 0)
+
+    positional = list(args)
+    if url is None and positional:
+        url = positional.pop(0)
     if response_builder is None:
-        # Last resort: maybe the last positional arg is the builder.
-        if positional and _is_response_builder(positional[-1]):
-            response_builder = positional.pop()
+        response_builder, positional = _pop_response_builder(positional)
+    expected_previous_token, offset, _ = _parse_play_later_positionals(
+        positional, url, expected_previous_token, offset
+    )
+    return url, response_builder, expected_previous_token, offset
 
-    if not url or response_builder is None:
-        return response_builder.response if response_builder is not None else None
 
+def _resolve_enqueue_url(url):
+    """Return (rewritten URL, hostname), or (None, None) if MA_HOSTNAME is invalid."""
     try:
         hostname = get_ma_hostname(raise_on_http_scheme=True)
     except ValueError:
         logging.error(
             "MA_HOSTNAME uses an unsupported scheme (http); cannot enqueue next stream."
         )
-        return response_builder.response
-
+        return None, None
     if not hostname:
         logging.error("MA_HOSTNAME is not set; cannot enqueue next stream.")
-        return response_builder.response
+        return None, None
+    return replace_ip_in_url(url, hostname), hostname
 
-    url = replace_ip_in_url(url, hostname)
+
+def _build_enqueue_stream(url, expected_previous_token, offset):
+    """Return (play_behavior, stream) for ENQUEUE or REPLACE_ENQUEUED."""
+    if expected_previous_token:
+        return (
+            PlayBehavior.ENQUEUE,
+            Stream(
+                token=url,
+                url=url,
+                offset_in_milliseconds=0,
+                expected_previous_token=expected_previous_token,
+            ),
+        )
+    return (
+        PlayBehavior.REPLACE_ENQUEUED,
+        Stream(
+            token=url,
+            url=url,
+            offset_in_milliseconds=offset or 0,
+            expected_previous_token=None,
+        ),
+    )
+
+
+def play_later(*args, **kwargs):
+    """Enqueue the next stream without interrupting the one now playing.
+
+    Called from AudioPlayer.PlaybackNearlyFinished. Also used as a "play later"
+    directive builder. Attaches AudioItemMetadata when available.
+    """
+    url, response_builder, expected_previous_token, offset = _extract_play_later_args(
+        args, kwargs
+    )
+    if not url or response_builder is None:
+        return response_builder.response if response_builder is not None else None
+
+    url, hostname = _resolve_enqueue_url(url)
+    if url is None:
+        return response_builder.response
 
     if url == expected_previous_token:
         logging.info("Next stream URL matches the current one; nothing to enqueue.")
         return response_builder.response
 
-    metadata = _build_audio_metadata(hostname)
-
-    if expected_previous_token:
-        play_behavior = PlayBehavior.ENQUEUE
-        stream = Stream(
-            token=url,
-            url=url,
-            offset_in_milliseconds=0,
-            expected_previous_token=expected_previous_token,
-        )
-    else:
-        play_behavior = PlayBehavior.REPLACE_ENQUEUED
-        stream = Stream(
-            token=url,
-            url=url,
-            offset_in_milliseconds=offset or 0,
-            expected_previous_token=None,
-        )
-
+    play_behavior, stream = _build_enqueue_stream(url, expected_previous_token, offset)
     response_builder.add_directive(
         PlayDirective(
             play_behavior=play_behavior,
             audio_item=AudioItem(
                 stream=stream,
-                metadata=metadata,
+                metadata=_build_audio_metadata(hostname),
             ),
         )
     )
