@@ -5,7 +5,6 @@ import os
 import re
 import threading
 import time
-from io import BytesIO
 from pathlib import Path
 
 import alexa_api as alexa_api
@@ -14,16 +13,7 @@ import swagger_ui as maa_swagger
 from app_settings import initialize
 from endpoints import devices_bp, invocations_bp, simulator_bp, status_bp
 from env_secrets import get_env_secret
-from flask import (
-    Flask,
-    Response,
-    g,
-    jsonify,
-    redirect,
-    request,
-    send_file,
-    send_from_directory,
-)
+from flask import Flask, Response, g, jsonify, redirect, request, send_from_directory
 
 # The SDK imports an unused DynamoDB client that still requires a region.
 # This internal compatibility default is not an application setting.
@@ -38,6 +28,7 @@ from skill.lambda_function import (
 )
 from skill_deployment import register_setup
 from werkzeug.middleware.dispatcher import DispatcherMiddleware
+from werkzeug.wrappers import Response as BaseResponse
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 initialize()
@@ -260,7 +251,14 @@ def _imageproxy_upstream_response(upstream, upstream_url):
         body = _imageproxy_read_body(upstream, upstream_url)
         if body is None:
             return Response("Artwork too large", status=502)
-    return send_file(BytesIO(body), mimetype=content_type, max_age=86400)
+    return BaseResponse(
+        body,
+        status=200,
+        headers={
+            "Content-Type": content_type,
+            "Cache-Control": "public, max-age=86400",
+        },
+    )
 
 
 @app.route("/imageproxy/<image_id>", methods=["GET", "HEAD"])
