@@ -1821,12 +1821,17 @@ def test_missing_legacy_build_status_uses_verified_import_and_export(deployment)
 
 
 def test_verified_deployment_saves_skill_restriction(deployment):
+    import app as app_module
     import private_access
+    import skill_id_store
 
     manager, _amazon = deployment
     deploy(manager)
     path = private_access.access_path(manager.path)
     assert json.loads(path.read_text()) == {"skill_id": SKILL}
+    assert skill_id_store.skill_id_file().read_text().strip() == SKILL
+    assert skill_id_store.get_skill_id() == SKILL
+    assert app_module.app.config["ALEXA_SKILL"].skill_id == SKILL
 
 
 def test_stale_returned_code_does_not_block_reconnect(deployment, monkeypatch):

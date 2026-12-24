@@ -52,6 +52,8 @@ def isolated_state(monkeypatch, tmp_path):
         },
     )
     monkeypatch.setenv("SKILL_DEPLOYMENT_PATH", str(tmp_path / "skill-deployment.json"))
+    monkeypatch.setenv("ASK_CREDENTIALS_DIR", str(tmp_path / ".ask"))
+    monkeypatch.delenv("SKILL_ID", raising=False)
     from app import app
 
     app.extensions.pop("skill_deployment", None)

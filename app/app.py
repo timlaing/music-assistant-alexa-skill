@@ -11,9 +11,11 @@ import alexa_api as alexa_api
 import music_assistant_api as ma_api
 import swagger_ui as maa_swagger
 from app_settings import initialize
+from ask_sdk_core.skill import CustomSkill
 from endpoints import devices_bp, invocations_bp, simulator_bp, status_bp
 from env_secrets import get_env_secret
 from flask import Flask, Response, g, jsonify, redirect, request, send_from_directory
+from private_access import get_allowed_skill_id
 
 # The SDK imports an unused DynamoDB client that still requires a region.
 # This internal compatibility default is not an application setting.
@@ -75,7 +77,26 @@ try:
         app.logger.info("Using ASK credentials under HOME=%s", ask_home)
 except Exception:
     pass
-app.config["ALEXA_SKILL"] = sb.create()  # the simulator invokes it in-app
+
+
+class LiveVerifiedSkill(CustomSkill):
+    """CustomSkill that checks the live verified skill ID on every invoke.
+
+    ``check_private_access()`` reads ``get_allowed_skill_id()`` per request, so
+    the SDK must resolve the same source at invocation time: a redeployment to
+    a different skill ID takes effect without restarting the service.
+    """
+
+    @property
+    def skill_id(self):
+        return get_allowed_skill_id() or None
+
+    @skill_id.setter
+    def skill_id(self, _startup_id):
+        """Ignore the startup ID captured by the SDK builder."""
+
+
+app.config["ALEXA_SKILL"] = LiveVerifiedSkill(sb.skill_configuration)
 skill_adapter = SkillAdapter(
     skill=app.config["ALEXA_SKILL"],
     skill_id="",  # pyright: ignore[reportArgumentType]

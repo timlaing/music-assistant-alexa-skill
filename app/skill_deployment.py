@@ -1479,6 +1479,14 @@ class DeploymentManager:
             raise DeploymentError(
                 "Could not save the skill restriction. Check data-directory permissions and resume deployment."
             ) from exc
+        from skill_id_store import save_skill_id
+
+        try:
+            save_skill_id(skill)
+        except OSError as exc:
+            raise DeploymentError(
+                "Could not save the skill ID. Check ASK credentials directory permissions and resume deployment."
+            ) from exc
         self.update(
             phase="complete",
             message="Amazon confirmed the import, approved package, endpoint and development enablement. Test playback on your Echo.",

@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 
 import shared_store
+from skill_id_store import get_skill_id
 from app_settings import get_setting
 from flask import jsonify, request
 
@@ -69,6 +70,7 @@ def register_routes(bp):
                         "locale": locale,
                         "invocationName": invocation_name,
                         "intents": intents_with_utterances,
+                        "skillId": get_skill_id() or None,
                     }
                 )
         except FileNotFoundError:
