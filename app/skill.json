@@ -119,6 +119,19 @@
           "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
           "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
         },
+        "es-US": {
+          "summary": "Escucha Mi Radio",
+          "examplePhrases": [
+            "Alexa, abre mi radio",
+            "Alexa, pide a mi radio poner la radio",
+            "Alexa, pide a mi radio reproducir"
+          ],
+          "keywords": ["música", "reproducir radio", "radio"],
+          "name": "Mi Radio",
+          "description": "Escucha Mi Radio.\n\nPara empezar, solo tienes que decir \"Alexa, abre mi radio\" o \"Alexa, pide a mi radio poner la radio\".\n\nEn cualquier momento, tu puedes parar la radio diciendo \"Alexa, para\"",
+          "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
+          "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
+        },
         "it-IT": {
           "summary": "Ascolta la mia radio.",
           "examplePhrases": [
