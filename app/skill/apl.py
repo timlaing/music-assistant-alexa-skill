@@ -11,7 +11,7 @@ from ask_sdk_model.interfaces.alexa.presentation.apl import RenderDocumentDirect
 
 from . import data
 
-# Ensure /app/src is on the Python path so shared_store can be imported
+# Ensure /app/src is on the Python path for sibling module imports
 _app_src = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _app_src not in sys.path:
     sys.path.insert(0, _app_src)
@@ -106,51 +106,13 @@ def add_apl(response_builder, start_paused=False):
 
 
 def _get_metadata():
-    """Get metadata from shared_store or the ``data`` module's info dict.
-
-    shared_store is the primary source (set by MA push-url).
-    The ``data`` module's info dict is the fallback (set by data.get_latest()).
-    """
-    # Priority 1: shared_store (most reliable, set by MA)
+    """Use the same request-scoped snapshot as AudioPlayer playback."""
     try:
-        import shared_store
-
-        if shared_store._store:
-            store = shared_store._store
-            return {
-                "audioSources": store.get("streamUrl", ""),
-                "backgroundImageSource": store.get("imageUrl", ""),
-                "coverImageSource": store.get("imageUrl", ""),
-                "headerAttributionImage": "",
-                "headerTitle": "",
-                "headerSubtitle": "",
-                "primaryText": store.get("title", ""),
-                "secondaryText": _build_secondary_text(store),
-            }
+        info = data.get_info()
     except Exception as e:
-        logging.debug("shared_store read failed in APL: %s", e)
-
-    # Priority 2: data.info (fallback)
-    try:
-        if data.info and data.info.get("audioSources"):
-            return data.info
-    except Exception:
-        pass
-
-    return None
-
-
-def _build_secondary_text(store):
-    """Build secondary text from artist and album."""
-    artist = store.get("artist", "")
-    album = store.get("album", "")
-    if artist and album:
-        return f"{artist} - {album}"
-    elif artist:
-        return artist
-    elif album:
-        return album
-    return ""
+        logging.debug("Could not read request metadata for APL: %s", e)
+        return None
+    return info if info and info.get("audioSources") else None
 
 
 def _voice_next_url(audio_src):

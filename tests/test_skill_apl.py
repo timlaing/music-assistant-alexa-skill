@@ -1,11 +1,11 @@
 """Tests for skill/apl.py document rendering."""
 
-from types import SimpleNamespace
+import json
 
 import pytest
 import shared_store
 from ask_sdk_core.response_helper import ResponseFactory
-from skill import apl, util
+from skill import apl, data, util
 
 
 def _directive(response_builder):
@@ -100,20 +100,39 @@ def test_add_apl_survives_unexpected_template_shape(monkeypatch):
 
 def test_get_metadata_uses_request_snapshot():
     shared_store.set_ma({"streamUrl": "https://x/song.mp3", "title": "Snap"})
+    data.begin_request()
     assert apl._get_metadata()["primaryText"] == "Snap"
 
 
-@pytest.mark.parametrize(
-    ("artist", "album", "expected"),
-    [
-        ("Artist", "Album", "Artist - Album"),
-        ("Artist", "", "Artist"),
-        ("", "Album", "Album"),
-        ("", "", ""),
-    ],
-)
-def test_build_secondary_text(artist, album, expected):
-    assert apl._build_secondary_text({"artist": artist, "album": album}) == expected
+def test_add_apl_uses_requesting_echoes_player(monkeypatch, client):
+    """A request pinned to player A must never render player B's latest push."""
+    monkeypatch.setenv("ENABLE_APL", "true")
+    from skill import device_mapping
+    from test_playback import AUTH, event, invoke
+
+    device_mapping.set_player_for_device("echo-mars", "Mars")
+    device_mapping.set_player_for_device("echo-venus", "Venus")
+    for player, title in (("Mars", "Song on Mars"), ("Venus", "Song on Venus")):
+        client.post(
+            "/ma/push-url",
+            json={
+                "streamUrl": f"http://ma.local:8097/flow/s/{player}/i/{player}.mp3",
+                "title": title,
+                "playerId": player,
+            },
+            headers=AUTH,
+        )
+
+    # APL rendering on the initial PlayAudio request reads data.get_info(),
+    # pinned by APLSupportRequestInterceptor to echo-mars's own player.
+    response = invoke(
+        event("IntentRequest", device="echo-mars", intent="PlayAudio", apl=True)
+    )
+    rendered = json.dumps(response.get("directives", []))
+    assert "Song on Mars" in rendered
+    assert "Song on Venus" not in rendered
+    assert "/Mars.mp3" in rendered
+    assert "/Venus.mp3" not in rendered
 
 
 def test_audio_source_rewrites_flac_and_hostname(monkeypatch):
@@ -177,32 +196,21 @@ def test_voice_next_url_falls_back_to_audio_source(monkeypatch):
     assert apl._voice_next_url("") == "?ma_voice_next=1"
 
 
-def test_get_metadata_falls_back_to_data_info(monkeypatch):
-    fallback = {"audioSources": "https://x/song.mp3", "primaryText": "Fallback"}
-    monkeypatch.setattr(apl, "data", SimpleNamespace(info=fallback))
-    assert apl._get_metadata() is fallback
-
-
-def test_get_metadata_without_shared_store_or_fallback(monkeypatch):
-    monkeypatch.setattr(apl, "data", SimpleNamespace(info=None))
-    assert apl._get_metadata() is None
-    monkeypatch.setattr(apl, "data", SimpleNamespace(info={"primaryText": "No audio"}))
+@pytest.mark.parametrize(
+    "info",
+    [None, {}, {"primaryText": "No audio"}],
+)
+def test_get_metadata_without_audio_sources(monkeypatch, info):
+    monkeypatch.setattr(data, "get_info", lambda: info)
     assert apl._get_metadata() is None
 
 
-def test_get_metadata_survives_shared_store_failure(monkeypatch):
-    fallback = {"audioSources": "https://x/song.mp3", "primaryText": "Fallback"}
-    monkeypatch.setattr(apl, "data", SimpleNamespace(info=fallback))
+def test_get_metadata_survives_accessor_failure(monkeypatch):
+    def broken():
+        raise RuntimeError("store unavailable")
 
-    class BrokenStore:
-        @property
-        def _store(self):
-            raise RuntimeError("store unavailable")
-
-    import sys
-
-    monkeypatch.setitem(sys.modules, "shared_store", BrokenStore())
-    assert apl._get_metadata() is fallback
+    monkeypatch.setattr(data, "get_info", broken)
+    assert apl._get_metadata() is None
 
 
 def test_set_autoplay_without_matching_components():
