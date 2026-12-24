@@ -1,4 +1,5 @@
 import json
+import logging
 import urllib.parse
 from copy import deepcopy
 from pathlib import Path
@@ -8,6 +9,8 @@ from app_settings import get_setting
 from flask import Blueprint, Response, jsonify, render_template, request
 from page_nav import nav_html
 
+logger = logging.getLogger(__name__)
+_SIMULATOR_ERROR = "Simulator request failed"
 simulator_bp = Blueprint("simulator_bp", __name__)
 
 
@@ -143,8 +146,9 @@ def _build_payload(intent, override):
     try:
         payload = json.loads(override) if isinstance(override, str) else override
         return payload, None
-    except Exception as e:
-        return None, (jsonify({"error": f"invalid override_payload JSON: {e}"}), 400)
+    except Exception:
+        logger.exception("Invalid override_payload JSON")
+        return None, (jsonify({"error": "invalid override_payload JSON"}), 400)
 
 
 def _simulator_auth():
@@ -288,7 +292,7 @@ def simulator_send():
 
     try:
         return _post_json(target_url, payload, headers, auth, verify)
-    except requests.exceptions.SSLError as e:
+    except requests.exceptions.SSLError:
         # SSL handshake failed when connecting to resolved IP. Retry by
         # posting to the original hostname (this sets correct SNI). This
         # is a best-effort fallback for local testing.
@@ -298,6 +302,8 @@ def simulator_send():
         )
         if retried is not None:
             return retried
-        return jsonify({"error": str(e)}), 500
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        logger.exception("Simulator SSL request failed")
+        return jsonify({"error": _SIMULATOR_ERROR}), 500
+    except Exception:
+        logger.exception(_SIMULATOR_ERROR)
+        return jsonify({"error": _SIMULATOR_ERROR}), 500

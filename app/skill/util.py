@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import logging
 import threading
+from urllib.parse import urlsplit, urlunsplit
 
 import requests
 from app_settings import get_setting
@@ -145,27 +146,51 @@ def push_alexa_metadata(url):
 
 
 def validate_stream_url(url):
-    """HEAD the stream URL (streaming GET fallback); True when HTTP < 400.
+    """HEAD the stream URL on the configured MA host; True when HTTP < 400.
 
+    Stream URLs are pushed by Music Assistant, so only probe the host that
+    was configured for this add-on - never an arbitrary target (SSRF).
     Used by play() before sending the Play directive, and by the launch/play
     handler to detect a stale flow URL (issue #40): Music Assistant answers
     404 for it once the queue's flow session has streamed to the end.
     """
+    base = get_setting("MA_HOSTNAME", "").strip()
+    if not base.startswith(("http://", "https://")):
+        logging.info("No valid MA host configured; skipping stream URL probe")
+        return None
+    allowed = urlsplit(base)
+    if not allowed.hostname:
+        logging.warning("Invalid MA host configured; skipping stream URL probe")
+        return None
     try:
-        head_resp = requests.head(url, allow_redirects=True, timeout=5)
+        parsed = urlsplit(url)
+    except (TypeError, ValueError):
+        return False
+    if parsed.scheme not in ("http", "https") or parsed.hostname != allowed.hostname:
+        logging.warning("Refusing to probe stream URL outside the configured MA host")
+        return False
+    # Rebuild the URL on the configured host: only path and query come from
+    # the pushed payload, so the request can never target another host.
+    probe_url = urlunsplit(
+        (allowed.scheme, allowed.netloc, parsed.path, parsed.query, "")
+    )
+    try:
+        head_resp = requests.head(probe_url, allow_redirects=False, timeout=5)
         resp = head_resp
         if head_resp.status_code >= 400:
             head_resp.close()
-            resp = requests.get(url, stream=True, allow_redirects=True, timeout=5)
+            resp = requests.get(
+                probe_url, stream=True, allow_redirects=False, timeout=5
+            )
 
         status_code = resp.status_code
         resp.close()
         if status_code >= 400:
-            logging.error("Audio URL returned HTTP %s: %s", resp.status_code, url)
+            logging.error("Audio URL returned HTTP %s", status_code)
             return False
         return True
     except requests.RequestException:
-        logging.exception("Play Function URL: %s", url)
+        logging.exception("Stream URL probe failed")
         return False
 
 

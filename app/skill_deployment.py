@@ -133,9 +133,9 @@ def settings():
     }
 
 
-def oauth_config():
-    client = get_env_secret("LWA_CLIENT_ID")
-    secret = get_env_secret("LWA_CLIENT_SECRET")
+def _public_oauth_config():
+    """Return only public OAuth settings, never the LWA client secret."""
+    client = get_env_secret("LWA_CLIENT_ID") or ""
     callback = https_url(
         callback_url(get_setting("SKILL_HOSTNAME"))
         or os.environ.get("LWA_REDIRECT_URI", "").strip(),
@@ -145,12 +145,18 @@ def oauth_config():
         raise DeploymentError(
             "Amazon callback path must be /ma-alexa-skill/setup/oauth/callback."
         )
+    locale = get_setting("LOCALE", "en-US")
+    certificate = get_setting("SKILL_CERTIFICATE_TYPE", "Trusted")
+    return client, callback, locale, certificate
+
+
+def oauth_config():
+    client, callback, locale, certificate = _public_oauth_config()
+    secret = get_env_secret("LWA_CLIENT_SECRET")
     if not client or not secret:
         raise DeploymentError(
             "Configure the Login with Amazon client ID and secret first."
         )
-    locale = get_setting("LOCALE", "en-US")
-    certificate = get_setting("SKILL_CERTIFICATE_TYPE", "Trusted")
     return client, secret, callback, locale, certificate
 
 
@@ -162,9 +168,9 @@ def config_key():
     callback URL, locale, certificate) is hashed. The secret is validated
     separately at token exchange time.
     """
-    client, _, callback, locale, cert = oauth_config()
+    client, callback, locale, certificate = _public_oauth_config()
     return hashlib.sha256(
-        "\0".join([client, callback, locale, cert]).encode()
+        "\0".join([client, callback, locale, certificate]).encode()
     ).hexdigest()
 
 

@@ -48,8 +48,8 @@ def push_url():
     try:
         stream_url = rewrite_url(raw_url, base)
         image_url = pushed_image(payload, raw_url, base)
-    except (TypeError, ValueError) as exc:
-        return jsonify({"error": str(exc)}), 400
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid streamUrl or imageUrl"}), 400
     version = shared_store.set_ma(
         {
             "streamUrl": stream_url,

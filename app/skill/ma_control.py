@@ -185,18 +185,13 @@ def send_player_command(player_id, command):
     try:
         asyncio.run(_send_command(server_url, token, player_id, command))
         return True
-    except (CannotConnect, ConnectionFailed, InvalidServerVersion) as e:
-        logger.exception(
-            "Could not connect to Music Assistant at %s: %s", server_url, e
-        )
+    except (CannotConnect, ConnectionFailed, InvalidServerVersion):
+        # Do not log the MA server URL or exception detail: they can carry
+        # credentials or tokens inserted by the caller (CWE-532).
+        logger.error("Could not connect to Music Assistant")
         return False
-    except MusicAssistantError as e:
-        logger.exception(
-            "Music Assistant rejected %s command for player %s: %s",
-            command,
-            player_id,
-            e,
-        )
+    except MusicAssistantError:
+        logger.error("Music Assistant rejected %s command", command)
         return False
     except Exception:
         logger.exception(

@@ -272,7 +272,8 @@ def test_simulator_send_ssl_error_without_retry_returns_500(client, monkeypatch)
         "/simulator/send", headers=AUTH, json={"intent": "PlayAudio", "use": "local"}
     )
     assert response.status_code == 500
-    assert "bad cert" in response.json["error"]
+    assert response.json["error"] == "Simulator request failed"
+    assert "bad cert" not in response.get_data(as_text=True)
 
 
 def test_simulator_send_generic_error_returns_500(client, monkeypatch):
@@ -284,7 +285,8 @@ def test_simulator_send_generic_error_returns_500(client, monkeypatch):
         "/simulator/send", headers=AUTH, json={"intent": "PlayAudio", "use": "local"}
     )
     assert response.status_code == 500
-    assert response.json["error"] == "boom"
+    assert response.json["error"] == "Simulator request failed"
+    assert "boom" not in response.get_data(as_text=True)
 
 
 def test_post_json_decodes_bytes_and_handles_decode_failure(client, monkeypatch):
