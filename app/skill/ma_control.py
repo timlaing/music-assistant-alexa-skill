@@ -34,7 +34,15 @@ from . import device_mapping, playback_requests
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_COMMANDS = ("next", "previous", "start_over", "pause", "stop", "resume")
+SUPPORTED_COMMANDS = (
+    "next",
+    "previous",
+    "start_over",
+    "pause",
+    "stop",
+    "resume",
+    "advance",
+)
 # Seconds a command waits for a background write to the same player.
 COMMAND_LOCK_WAIT = 2
 
@@ -180,6 +188,10 @@ async def _send_command(
             await _play_relative_index(client, player_id, -1)
         elif command == "start_over":
             await _play_relative_index(client, player_id, 0)
+        elif command == "advance":
+            # VoiceNext: the screen's dummy second source finished; move to
+            # the track after the one the screen showed.
+            await _play_relative_index(client, player_id, 1)
         elif command == "pause":
             return await _pause_or_stop(
                 client.players.pause, player_id, superseded, echo_marker

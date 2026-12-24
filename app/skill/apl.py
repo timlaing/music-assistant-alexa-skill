@@ -3,13 +3,15 @@
 import json
 import logging
 import os
+import re
 import sys
+from urllib.parse import quote
 
 from ask_sdk_model.interfaces.alexa.presentation.apl import RenderDocumentDirective
 
 from . import data
 
-# Ensure /app/src is on the Python path so shared_store can be imported
+# Ensure /app/src is on the Python path for sibling module imports
 _app_src = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _app_src not in sys.path:
     sys.path.insert(0, _app_src)
@@ -23,6 +25,64 @@ def _load_apl_template():
         return json.load(f)
 
 
+def _audio_source(metadata):
+    """Encode the audio URL like the AudioPlayer path (spaces -> %20, flac -> mp3)."""
+    from .util import get_ma_hostname, replace_ip_in_url
+
+    try:
+        hostname = get_ma_hostname(raise_on_http_scheme=False)
+    except ValueError:
+        hostname = ""
+    audio_src = metadata.get("audioSources", "") or ""
+    audio_src = re.sub(r"(?i)\.flac(?=$|\?)", ".mp3", audio_src)
+    if hostname:
+        return replace_ip_in_url(audio_src, hostname)
+    return quote(audio_src, safe=":/%?=&")
+
+
+def _find_components(node, wanted, found):
+    """Collect every component of a given type in an APL document subtree."""
+    if isinstance(node, dict):
+        if node.get("type") in wanted:
+            found.append(node)
+        for value in node.values():
+            _find_components(value, wanted, found)
+    elif isinstance(node, list):
+        for value in node:
+            _find_components(value, wanted, found)
+    return found
+
+
+def _set_autoplay(apl_document, autoplay):
+    targets = _find_components(
+        apl_document.get("layouts", {}), ("Video", "AlexaTransportControls"), []
+    )
+    if not targets:
+        logging.debug("Could not set autoplay in APL template")
+    for component in targets:
+        component["autoplay"] = autoplay
+
+
+def _update_main_template(apl_document, metadata, audio_src):
+    try:
+        main_template_item = apl_document["mainTemplate"]["items"][0]
+        main_template_item.update(
+            {
+                "audioSources": audio_src,
+                "backgroundImageSource": metadata.get("backgroundImageSource", ""),
+                "coverImageSource": metadata.get("coverImageSource", ""),
+                "headerAttributionImage": metadata.get("headerAttributionImage", ""),
+                "headerTitle": metadata.get("headerTitle", ""),
+                "headerSubtitle": metadata.get("headerSubtitle", ""),
+                "primaryText": metadata.get("primaryText", ""),
+                "secondaryText": metadata.get("secondaryText", ""),
+                "audioNextSource": _voice_next_url(audio_src),
+            }
+        )
+    except (KeyError, IndexError):
+        logging.warning("Could not update mainTemplate in APL document")
+
+
 def add_apl(response_builder, start_paused=False):
     # type: (ResponseFactory, bool) -> None
     """Add the RenderDocumentDirective to the response with APL document."""
@@ -33,49 +93,10 @@ def add_apl(response_builder, start_paused=False):
         logging.warning("No metadata available for APL rendering")
         return
 
-    cover_image = metadata.get("coverImageSource", "")
-    background_image = metadata.get("backgroundImageSource", "")
-
-    # Load the APL document template
+    audio_src = _audio_source(metadata)
     apl_document = _load_apl_template()
-
-    # Set the dynamic autoplay value based on start_paused
-    autoplay = not start_paused
-
-    # Update autoplay in Video component and AlexaTransportControls
-    try:
-        video_component = apl_document["layouts"]["AudioPlayer"]["item"][0]["items"][2][
-            "items"
-        ][1]["items"][0]
-        video_component["autoplay"] = autoplay
-    except (KeyError, IndexError):
-        logging.debug("Could not set video autoplay in APL template")
-
-    try:
-        transport_controls = apl_document["layouts"]["AudioPlayer"]["item"][0]["items"][
-            2
-        ]["items"][1]["items"][1]["items"][0]["item"][1]
-        transport_controls["autoplay"] = autoplay
-    except (KeyError, IndexError):
-        logging.debug("Could not set transport autoplay in APL template")
-
-    # Update mainTemplate with metadata values
-    try:
-        main_template_item = apl_document["mainTemplate"]["items"][0]
-        main_template_item.update(
-            {
-                "audioSources": metadata.get("audioSources", ""),
-                "backgroundImageSource": background_image,
-                "coverImageSource": cover_image,
-                "headerAttributionImage": metadata.get("headerAttributionImage", ""),
-                "headerTitle": metadata.get("headerTitle", ""),
-                "headerSubtitle": metadata.get("headerSubtitle", ""),
-                "primaryText": metadata.get("primaryText", ""),
-                "secondaryText": metadata.get("secondaryText", ""),
-            }
-        )
-    except (KeyError, IndexError):
-        logging.warning("Could not update mainTemplate in APL document")
+    _set_autoplay(apl_document, not start_paused)
+    _update_main_template(apl_document, metadata, audio_src)
 
     response_builder.add_directive(
         RenderDocumentDirective(
@@ -85,5 +106,20 @@ def add_apl(response_builder, start_paused=False):
 
 
 def _get_metadata():
-    """Use the same request snapshot as AudioPlayer playback."""
-    return data.get_info()
+    """Use the same request-scoped snapshot as AudioPlayer playback."""
+    try:
+        info = data.get_info()
+    except Exception as e:
+        logging.debug("Could not read request metadata for APL: %s", e)
+        return None
+    return info if info and info.get("audioSources") else None
+
+
+def _voice_next_url(audio_src):
+    """Dummy second source of the Video (see the "VoiceNext" event)."""
+    host = (os.environ.get("SKILL_HOSTNAME") or "").strip().rstrip("/")
+    if host:
+        if not host.startswith("http"):
+            host = "https://" + host
+        return host + "/ma-voice-next.mp3"
+    return (audio_src or "") + "?ma_voice_next=1"

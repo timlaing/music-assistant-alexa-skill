@@ -134,6 +134,22 @@ def test_send_player_command_failure_returns_false(monkeypatch, error):
     assert ma_control.send_player_command("player", "next") is False
 
 
+def test_send_command_advances_relative_to_the_active_track(monkeypatch):
+    client = SimpleNamespace(
+        player_queues=SimpleNamespace(
+            get_active_queue=AsyncMock(
+                return_value=SimpleNamespace(queue_id="q", current_index=3)
+            ),
+            play_index=AsyncMock(),
+        )
+    )
+    monkeypatch.setattr(
+        ma_control, "MusicAssistantClient", _fake_client_context(client)
+    )
+    asyncio.run(ma_control._send_command("http://ma:8095", "tok", "player", "advance"))
+    client.player_queues.play_index.assert_awaited_once_with("q", 4)
+
+
 def test_play_relative_index_requires_active_track():
     client = SimpleNamespace(
         player_queues=SimpleNamespace(

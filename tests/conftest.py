@@ -19,6 +19,10 @@ def isolated_state(monkeypatch, tmp_path):
     from skill import data, ma_control, playback_requests
 
     monkeypatch.setattr(shared_store, "_player_snapshots", {})
+    monkeypatch.setattr(shared_store, "_live_pages", {})
+    monkeypatch.setattr(shared_store, "_pending", {})
+    monkeypatch.setattr(shared_store, "_rendered_stream", {})
+    monkeypatch.setattr(shared_store, "_reports", {})
     monkeypatch.setattr(playback_requests, "_generations", {})
     monkeypatch.setattr(playback_requests, "_write_locks", {})
     monkeypatch.setattr(ma_control, "_recent_ma_triggered", {})
@@ -26,6 +30,7 @@ def isolated_state(monkeypatch, tmp_path):
     monkeypatch.setattr(shared_store, "_ma", None)
     monkeypatch.setattr(shared_store, "_alexa", None)
     monkeypatch.setattr(shared_store, "_version", 0)
+    shared_store.set_request_player(None)
     monkeypatch.setenv("APP_USERNAME", "test-user")
     monkeypatch.setenv("APP_PASSWORD", "test-password")
     monkeypatch.setenv("MA_HOSTNAME", "https://streams.example.com/music")
