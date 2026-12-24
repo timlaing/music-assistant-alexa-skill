@@ -196,32 +196,32 @@ def test_intents_reports_only_verified_invocation_for_existing_deployment(
         == "music assistant"
     )
 
-    # Deploy clears live_invocation: a pending or failed rename must never
-    # advertise the unverified configured name.
-    state(skill_id="amzn1.ask.skill.personal", live_invocation=None)
+    # A pending or failed rename keeps the last verified name (a second rename
+    # must not fall back to the bundled name while Amazon still serves "my radio").
+    state(skill_id="amzn1.ask.skill.personal", live_invocation="my radio")
+    monkeypatch.setenv("INVOCATION_NAME", "new radio")
     assert (
-        client.get("/alexa/intents", headers=AUTH).json["invocationName"]
-        == "ask music assistant to"
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "my radio"
     )
 
     # After verification, the new name is live.
-    state(skill_id="amzn1.ask.skill.personal", live_invocation="my radio")
+    state(skill_id="amzn1.ask.skill.personal", live_invocation="new radio")
     assert (
-        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "my radio"
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "new radio"
     )
 
     # Before the first deployment, the configured name prepares the new skill.
     path.unlink()
     assert (
-        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "my radio"
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "new radio"
     )
     path.write_text("not json")
     assert (
-        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "my radio"
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "new radio"
     )
     path.write_text("[]")
     assert (
-        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "my radio"
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "new radio"
     )
     state(live_invocation=42, skill_id="amzn1.ask.skill.personal")
     assert (

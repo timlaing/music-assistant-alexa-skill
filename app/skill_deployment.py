@@ -1159,9 +1159,9 @@ class DeploymentManager:
             vendor_id=review["vendor"],
             creation_unknown=False,
             deployed_settings=review["settings"],
-            # Unknown until Amazon's export confirms it: the previous value
-            # must not outlive the window before _verify_deployed_package().
-            live_invocation=None,
+            # Keep the last verified invocation while the new name is pending
+            # or fails: Alexa still serves that name until Amazon's export
+            # confirms the replacement in _verify_deployed_package().
             import_path=None,
             verified_at=None,
             package_mismatch=None,
@@ -1536,9 +1536,9 @@ class DeploymentManager:
 def deployment_invocation():
     """Return (verified live invocation, whether a deployment exists).
 
-    Only Amazon's export confirms what Alexa accepts. Deploy clears the saved
-    live name until verification, so a pending or failed rename is never
-    advertised as live to clients reading /alexa/intents.
+    Only Amazon's export confirms what Alexa accepts. A pending or failed
+    rename keeps the last verified name until the export confirms the
+    replacement, so /alexa/intents never advertises an unaccepted name.
     """
     try:
         path = os.environ.get("SKILL_DEPLOYMENT_PATH", "/data/skill-deployment.json")

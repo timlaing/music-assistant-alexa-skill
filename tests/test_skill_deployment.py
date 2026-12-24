@@ -972,9 +972,10 @@ def test_saved_rename_reaches_intents_only_after_verified_deploy(
     manager.prepare("vendor", SKILL, False)
     with pytest.raises(DeploymentError, match="import failed"):
         manager.deploy(manager.state["review"]["id"])
+    # The last verified name stays live until Amazon confirms the new one.
     assert (
         client.get("/alexa/intents", headers=AUTH).json["invocationName"]
-        == "ask music assistant to"
+        == "music assistant"
     )
     monkeypatch.setattr(manager, "finish", verified_finish)
     manager.finish()
@@ -1314,32 +1315,38 @@ def test_real_deployment_round_trips_every_bundled_locale_then_reverts(
     assert model["invocationName"] == "music assistant"
 
 
-def test_deployment_clears_live_invocation_until_amazon_reconfirms(
+def test_deployment_keeps_last_verified_invocation_until_amazon_reconfirms(
     deployment, monkeypatch
 ):
-    """The stale name must not survive the window before re-verification."""
+    """A pending or failed rename must keep the last name Alexa accepts."""
     manager, _amazon = deployment
+    monkeypatch.setenv("INVOCATION_NAME", "my radio")
     deploy(manager)
-    assert manager.state["live_invocation"] == "music assistant"
+    assert manager.state["live_invocation"] == "my radio"
     verified_finish = manager.finish
 
     def interrupted():
         raise DeploymentError("interrupted before package verification")
 
-    # Amazon accepts the new import, then the worker stops before
-    # _verify_deployed_package() records the exported invocation: V12 must
-    # report the live value as unknown rather than the previous name.
+    monkeypatch.setenv("INVOCATION_NAME", "new radio")
     monkeypatch.setattr(manager, "finish", interrupted)
     manager.prepare("vendor", SKILL, False)
     with pytest.raises(DeploymentError, match="interrupted"):
         manager.deploy(manager.state["review"]["id"])
     assert manager.state["deployed_settings"]["locale"] == "en-GB"
-    assert manager.state["live_invocation"] is None
+    # Still "my radio": "new radio" has not been confirmed by Amazon's export.
+    assert manager.state["live_invocation"] == "my radio"
+    from app import app
 
-    # Resuming the deployment records what Amazon actually serves again.
+    assert (
+        app.test_client().get("/alexa/intents", headers=AUTH).json["invocationName"]
+        == "my radio"
+    )
+
+    # Resuming the deployment records what Amazon actually serves now.
     monkeypatch.setattr(manager, "finish", verified_finish)
     manager.finish()
-    assert manager.state["live_invocation"] == "music assistant"
+    assert manager.state["live_invocation"] == "new radio"
 
 
 def test_deploy_stores_materialized_icons_on_first_import(deployment):
