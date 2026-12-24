@@ -26,12 +26,13 @@ def _load_apl_template():
 def add_apl(response_builder, start_paused=False):
     # type: (ResponseFactory, bool) -> None
     """Add the RenderDocumentDirective to the response with APL document."""
-    metadata = _get_metadata()
+    from .util import proxy_apl_metadata
+
+    metadata = proxy_apl_metadata(_get_metadata())
     if not metadata:
         logging.warning("No metadata available for APL rendering")
         return
 
-    # The MA API already normalizes local artwork and preserves provider hosts.
     cover_image = metadata.get("coverImageSource", "")
     background_image = metadata.get("backgroundImageSource", "")
 

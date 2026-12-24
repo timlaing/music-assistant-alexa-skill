@@ -1,9 +1,22 @@
 """Tests for skill/util.py response-building helpers."""
 
+import json
+import os
+from pathlib import Path
+
 import pytest
 import requests
 from ask_sdk_core.response_helper import ResponseFactory
 from skill import data, util
+
+
+def _write_settings(monkeypatch, **overrides):
+    """Persist a complete settings file as the Home Assistant setup wizard does."""
+    import app_settings
+
+    values = {**app_settings.DEFAULTS, **overrides}
+    Path(os.environ["APP_SETTINGS_PATH"]).write_text(json.dumps(values))
+    monkeypatch.setattr(app_settings, "_STORES", {})
 
 
 def _builder():
@@ -65,6 +78,151 @@ def test_replace_ip_in_url_delegates_to_rewrite():
             "http://192.168.1.5:8095/flow/a.mp3", "streams.example.com"
         )
         == "https://streams.example.com/flow/a.mp3"
+    )
+
+
+@pytest.mark.parametrize("value", [None, "", 123, []])
+def test_rewrite_apl_image_url_passes_through_non_strings(value):
+    assert util.rewrite_apl_image_url(value) is value
+
+
+@pytest.mark.parametrize(
+    "skill_host",
+    [
+        "https://streams.example.com/music",
+        "https://streams.example.com/music/",
+        "http://streams.example.com/music",
+        "streams.example.com/music",
+        "\"'streams.example.com/music \"'",
+    ],
+)
+def test_rewrite_apl_image_url_prefers_skill_proxy(monkeypatch, skill_host):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "true")
+    monkeypatch.setenv("SKILL_HOSTNAME", skill_host)
+    url = "http://192.168.1.10:8095/imageproxy/0123456789abcdef?size=256&fmt=webp"
+    assert (
+        util.rewrite_apl_image_url(url)
+        == "https://streams.example.com/music/imageproxy/0123456789abcdef?size=256&fmt=webp"
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://192.168.1.10:8095/imageproxy/short",
+        "http://192.168.1.10:8095/imageproxy/0123456789abcdef/extra",
+        "http://192.168.1.10:8095/flow/song.mp3",
+    ],
+)
+def test_rewrite_apl_image_url_falls_back_for_non_proxy_urls(monkeypatch, url):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "true")
+    monkeypatch.setenv("SKILL_HOSTNAME", "https://streams.example.com/music")
+    assert util.rewrite_apl_image_url(url) == util.replace_ip_in_url(
+        url, "https://streams.example.com/music"
+    )
+
+
+def test_rewrite_apl_image_url_derives_skill_endpoint_from_settings(monkeypatch):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "true")
+    monkeypatch.setenv("SKILL_HOSTNAME", "")
+    monkeypatch.setenv("MA_HOSTNAME", "https://streams.example.com/music")
+    url = "http://192.168.1.10:8095/imageproxy/0123456789abcdef"
+    assert util.rewrite_apl_image_url(url) == (
+        "https://streams.example.com/ma-alexa-skill/imageproxy/0123456789abcdef"
+    )
+
+
+def test_rewrite_apl_image_url_uses_persisted_settings_endpoint(monkeypatch):
+    _write_settings(
+        monkeypatch,
+        ma_hostname="https://streams.example.com/music",
+        skill_hostname="https://alexa.example.com/ma-alexa-skill/",
+    )
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "true")
+    monkeypatch.setenv("SKILL_HOSTNAME", "https://env-only.example.com")
+    url = "http://192.168.1.10:8095/imageproxy/0123456789abcdef?size=256&fmt=webp"
+    assert util.rewrite_apl_image_url(url) == (
+        "https://alexa.example.com/ma-alexa-skill/imageproxy/0123456789abcdef?size=256&fmt=webp"
+    )
+
+
+def test_rewrite_apl_image_url_without_any_endpoint(monkeypatch):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "true")
+    monkeypatch.setenv("SKILL_HOSTNAME", "")
+    monkeypatch.setenv("MA_HOSTNAME", "")
+    url = "http://192.168.1.10:8095/imageproxy/0123456789abcdef"
+    assert util.rewrite_apl_image_url(url) == url
+
+
+@pytest.mark.parametrize("skill_host", ["ftp://evil.example", "https://h/?q=1"])
+def test_rewrite_apl_image_url_ignores_invalid_skill_endpoint(monkeypatch, skill_host):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "true")
+    monkeypatch.setenv("SKILL_HOSTNAME", skill_host)
+    monkeypatch.setenv("MA_HOSTNAME", "https://streams.example.com/music")
+    url = "http://192.168.1.10:8095/imageproxy/0123456789abcdef"
+    assert util.rewrite_apl_image_url(url) == (
+        "https://streams.example.com/music/imageproxy/0123456789abcdef"
+    )
+
+
+def test_proxy_apl_metadata_rewrites_artwork_only_when_enabled(monkeypatch):
+    metadata = {
+        "coverImageSource": "http://192.168.1.10:8095/imageproxy/0123456789abcdef",
+        "backgroundImageSource": "http://192.168.1.10:8095/imageproxy/0123456789abcdef",
+        "primaryText": "Song",
+    }
+    original = dict(metadata)
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "false")
+    assert util.proxy_apl_metadata(metadata) == original
+
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "true")
+    monkeypatch.setenv("SKILL_HOSTNAME", "https://alexa.example.com/ma-alexa-skill/")
+    proxied = util.proxy_apl_metadata(metadata)
+    expected = "https://alexa.example.com/ma-alexa-skill/imageproxy/0123456789abcdef"
+    assert proxied["coverImageSource"] == expected
+    assert proxied["backgroundImageSource"] == expected
+    assert proxied["primaryText"] == "Song"
+    assert metadata == original
+
+
+def test_proxy_apl_metadata_preserves_provider_artwork(monkeypatch):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "true")
+    monkeypatch.setenv("SKILL_HOSTNAME", "https://alexa.example.com/ma-alexa-skill/")
+    url = "https://art.provider.example/cover%20one.jpg"
+    assert util.proxy_apl_metadata({"coverImageSource": url})["coverImageSource"] == url
+    assert util.proxy_apl_metadata(None) == {}
+    assert util.proxy_apl_metadata({"coverImageSource": 123}) == {
+        "coverImageSource": 123
+    }
+
+
+def test_rewrite_apl_image_url_disabled_uses_ma_hostname(monkeypatch):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "false")
+    monkeypatch.setenv("SKILL_HOSTNAME", "https://streams.example.com/music")
+    url = "http://192.168.1.10:8095/imageproxy/0123456789abcdef"
+    assert util.rewrite_apl_image_url(url) == (
+        "https://streams.example.com/music/imageproxy/0123456789abcdef"
+    )
+
+
+def test_rewrite_apl_image_url_quotes_when_no_hostname_available(monkeypatch):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "false")
+    monkeypatch.setenv("SKILL_HOSTNAME", "")
+    monkeypatch.setenv("MA_HOSTNAME", "http://insecure.example.com")
+    assert util.rewrite_apl_image_url("https://x/cover art.jpg") == (
+        "https://x/cover%20art.jpg"
+    )
+
+
+def test_rewrite_apl_image_url_falls_back_when_hostname_raises(monkeypatch):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "false")
+
+    def boom(raise_on_http_scheme=True):
+        raise ValueError("bad host")
+
+    monkeypatch.setattr(util, "get_ma_hostname", boom)
+    assert util.rewrite_apl_image_url("https://x/cover art.jpg") == (
+        "https://x/cover%20art.jpg"
     )
 
 
@@ -390,6 +548,65 @@ def test_update_apl_metadata_builds_setvalue_commands(monkeypatch):
         "AlexaBackground",
     }
     assert all(command["type"] == "SetValue" for command in commands)
+
+
+def test_update_apl_metadata_rewrites_proxy_artwork(monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "true")
+    _write_settings(
+        monkeypatch,
+        ma_hostname="https://streams.example.com/music",
+        skill_hostname="https://alexa.example.com/ma-alexa-skill/",
+        enable_apl=True,
+    )
+    data._request_info.set(
+        {
+            "primaryText": "Song",
+            "coverImageSource": "http://192.168.1.10:8095/imageproxy/0123456789abcdef?size=256&fmt=webp",
+            "backgroundImageSource": "http://192.168.1.10:8095/imageproxy/fedcba9876543210",
+        }
+    )
+    builder = _builder()
+    util.update_apl_metadata(builder)
+    commands = builder.response.directives[0].commands
+    cover_values = [
+        command["value"]
+        for command in commands
+        if command.get("property") in ("coverImageSource", "imageSource")
+    ]
+    background_values = [
+        command["value"]
+        for command in commands
+        if command.get("property") == "backgroundImageSource"
+    ]
+    assert (
+        cover_values
+        == [
+            "https://alexa.example.com/ma-alexa-skill/imageproxy/0123456789abcdef?size=256&fmt=webp"
+        ]
+        * 2
+    )
+    assert (
+        background_values
+        == ["https://alexa.example.com/ma-alexa-skill/imageproxy/fedcba9876543210"] * 2
+    )
+
+
+def test_update_apl_metadata_preserves_provider_artwork(monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "true")
+    artwork = "https://art.provider.example/cover%20one.jpg"
+    data._request_info.set(
+        {"coverImageSource": artwork, "backgroundImageSource": artwork}
+    )
+    builder = _builder()
+    util.update_apl_metadata(builder)
+    values = [
+        command["value"]
+        for command in builder.response.directives[0].commands
+        if "value" in command and "://" in str(command["value"])
+    ]
+    assert values == [artwork] * 4
 
 
 def test_update_apl_metadata_without_fields_adds_no_directive(monkeypatch):

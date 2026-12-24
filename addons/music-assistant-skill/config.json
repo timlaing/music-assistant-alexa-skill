@@ -16,7 +16,9 @@
     "DEBUG_PORT": 5678,
     "LOCALE": "en-US",
     "AWS_DEFAULT_REGION": "us-east-1",
-    "TZ": "America/Chicago"
+    "TZ": "America/Chicago",
+    "IMAGE_PROXY_VIA_SKILL": false,
+    "MA_IMAGE_BASE_URL": "http://127.0.0.1:8095"
   },
   "ports": {
     "5000/tcp": 5000,
@@ -35,7 +37,9 @@
     "DEBUG_PORT": "int",
     "LOCALE": "str",
     "AWS_DEFAULT_REGION": "str",
-    "TZ": "str"
+    "TZ": "str",
+    "IMAGE_PROXY_VIA_SKILL": "bool?",
+    "MA_IMAGE_BASE_URL": "str?"
   },
   "slug": "music_assistant_skill",
   "startup": "services",
