@@ -68,37 +68,13 @@ def _shutdown_children(get_procs, signum, _frame):
     _close_master_fd(procs_info)
 
 
-def _shutdown(get_procs, signum, frame, on_shutdown=None):
-    """Stop the children, then die of the signal as if no handler were set.
-
-    Returning from the handler would leave the server running: SIGTERM
-    (systemd's stop, docker stop) was ignored until the stop timeout killed it.
-    Re-raising with the default action also skips waiting for non-daemon
-    timer threads.
-    """
-    _shutdown_children(get_procs, signum, frame)
-    if on_shutdown is not None:
-        try:
-            on_shutdown()
-        except Exception:
-            # A failing cleanup must not stop the process from exiting.
-            pass
-    if os.getpid() == 1:
-        # PID 1 ignores default signal dispositions, so re-raising would not exit.
-        os._exit(128 + signum)
-    signal.signal(signum, signal.SIG_DFL)
-    os.kill(os.getpid(), signum)
-
-
-def register_signal_handlers(get_procs_callable, on_shutdown=None):
+def register_signal_handlers(get_procs_callable):
     try:
         signal.signal(
-            signal.SIGINT,
-            lambda s, f: _shutdown(get_procs_callable, s, f, on_shutdown),
+            signal.SIGINT, lambda s, f: _shutdown_children(get_procs_callable, s, f)
         )
         signal.signal(
-            signal.SIGTERM,
-            lambda s, f: _shutdown(get_procs_callable, s, f, on_shutdown),
+            signal.SIGTERM, lambda s, f: _shutdown_children(get_procs_callable, s, f)
         )
     except Exception:
         # Best-effort: some environments may not allow signal registration

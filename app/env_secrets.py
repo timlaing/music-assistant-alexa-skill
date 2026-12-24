@@ -41,6 +41,4 @@ def get_env_secret(name: str):
     except Exception:
         # Fail closed rather than returning the configured path.
         return _unreadable_secret(name)
-    if name == "APP_USERNAME":
-        return val.strip()
     return val

@@ -11,7 +11,7 @@ from music_assistant_client.exceptions import (
     InvalidServerVersion,
 )
 from music_assistant_models.errors import MusicAssistantError
-from skill import device_mapping, ma_control, playback_requests
+from skill import ma_control, playback_requests
 
 
 def _fake_client_context(client):
@@ -43,58 +43,6 @@ def test_expired_echo_marker_is_not_an_echo(monkeypatch):
     assert ma_control.is_echo_of_ma_command("dev-z", "resume") is False
 
 
-def test_unsent_marker_of_a_superseded_worker_is_not_an_echo():
-    device_mapping.set_player_for_device("dev-stale", "player")
-    ticket = playback_requests.begin("player")
-    ma_control.mark_ma_triggered("dev-stale", "pause", ticket)
-    # A newer request takes over the player while the command waits.
-    playback_requests.begin("player")
-    assert ma_control.is_echo_of_ma_command("dev-stale", "pause") is False
-
-
-def test_unsent_marker_from_the_previous_mapping_is_not_an_echo():
-    device_mapping.set_player_for_device("dev-map", "old-player")
-    ticket = playback_requests.begin("old-player")
-    ma_control.mark_ma_triggered("dev-map", "pause", ticket)
-    device_mapping.set_player_for_device("dev-map", "new-player")
-    assert ma_control.is_echo_of_ma_command("dev-map", "pause") is False
-
-
-def test_sent_marker_survives_a_remap():
-    device_mapping.set_player_for_device("dev-map-sent", "old-player")
-    ticket = playback_requests.begin("old-player")
-    marker = ma_control.mark_ma_triggered("dev-map-sent", "pause", ticket)
-    ma_control.confirm_ma_triggered("dev-map-sent", "pause", marker)
-    device_mapping.set_player_for_device("dev-map-sent", "new-player")
-    assert ma_control.is_echo_of_ma_command("dev-map-sent", "pause") is True
-
-
-def test_superseded_worker_cannot_replace_a_newer_marker():
-    ticket = playback_requests.begin("player")
-    # A newer request marks while the older worker is between check and mark.
-    ma_control.mark_ma_triggered("dev-race", "pause")
-    playback_requests.begin("player")
-    assert ma_control.mark_ma_triggered("dev-race", "pause", ticket) is None
-    # The newer marker is untouched and still suppresses its echo.
-    assert ma_control.is_echo_of_ma_command("dev-race", "pause") is True
-
-
-def test_sent_marker_still_suppresses_after_a_newer_request():
-    ticket = playback_requests.begin("player")
-    marker = ma_control.mark_ma_triggered("dev-sent", "pause", ticket)
-    ma_control.confirm_ma_triggered("dev-sent", "pause", marker)
-    playback_requests.begin("player")
-    assert ma_control.is_echo_of_ma_command("dev-sent", "pause") is True
-
-
-def test_clear_keeps_a_newer_workers_marker():
-    first = ma_control.mark_ma_triggered("dev-own", "stop")
-    ma_control.mark_ma_triggered("dev-own", "stop")
-    ma_control.clear_ma_triggered("dev-own", "stop", first)
-    # The replacement marker still suppresses its own echo.
-    assert ma_control.is_echo_of_ma_command("dev-own", "stop") is True
-
-
 def test_send_player_command_rejects_unknown_command():
     with pytest.raises(ValueError, match="Unsupported MA command"):
         ma_control.send_player_command("player", "seek")
@@ -115,7 +63,7 @@ def test_send_player_command_success(monkeypatch):
     sent = AsyncMock()
     monkeypatch.setattr(ma_control, "_send_command", sent)
     assert ma_control.send_player_command("player", "next") is True
-    sent.assert_awaited_once_with("http://ma:8095", None, "player", "next", None, None)
+    sent.assert_awaited_once_with("http://ma:8095", None, "player", "next")
 
 
 @pytest.mark.parametrize(
@@ -150,67 +98,6 @@ def test_play_relative_index_requires_active_track():
     second = ma_control._play_relative_index(client, "player", -1)
     with pytest.raises(ValueError, match="No active queue"):
         asyncio.run(second)
-
-
-@pytest.mark.parametrize("command", ["pause", "stop"])
-def test_pause_or_stop_commits_its_marker_before_the_call(monkeypatch, command):
-    client = SimpleNamespace(
-        players=SimpleNamespace(pause=AsyncMock(), stop=AsyncMock())
-    )
-    monkeypatch.setattr(
-        ma_control, "MusicAssistantClient", _fake_client_context(client)
-    )
-    ticket = playback_requests.begin("player")
-    marker = ma_control.mark_ma_triggered("dev-commit", command, ticket)
-
-    async def action(player):
-        # The echo can arrive before send_player_command returns, so the
-        # marker must already suppress it while the call is in flight.
-        assert marker.sent is True
-        assert ma_control.is_echo_of_ma_command("dev-commit", command) is True
-
-    getattr(client.players, command).side_effect = action
-    assert asyncio.run(
-        ma_control._send_command(
-            "http://ma:8095", "tok", "player", command, None, marker
-        )
-    )
-
-
-def test_failed_pause_keeps_its_marker_for_a_possible_echo(monkeypatch):
-    client = SimpleNamespace(
-        players=SimpleNamespace(pause=AsyncMock(side_effect=RuntimeError("boom")))
-    )
-    monkeypatch.setattr(
-        ma_control, "MusicAssistantClient", _fake_client_context(client)
-    )
-    ticket = playback_requests.begin("player")
-    marker = ma_control.mark_ma_triggered("dev-uncertain", "pause", ticket)
-    with pytest.raises(RuntimeError):
-        asyncio.run(
-            ma_control._send_command(
-                "http://ma:8095", "tok", "player", "pause", None, marker
-            )
-        )
-    # The command may have reached MA before the error: keep suppressing.
-    assert marker.sent is True
-
-
-@pytest.mark.parametrize("command", ["pause", "stop"])
-def test_send_command_drops_a_superseded_pause_or_stop(monkeypatch, command):
-    client = SimpleNamespace(
-        players=SimpleNamespace(pause=AsyncMock(), stop=AsyncMock())
-    )
-    monkeypatch.setattr(
-        ma_control, "MusicAssistantClient", _fake_client_context(client)
-    )
-    sent = asyncio.run(
-        ma_control._send_command(
-            "http://ma:8095", "tok", "player", command, lambda: True
-        )
-    )
-    assert sent is False
-    getattr(client.players, command).assert_not_awaited()
 
 
 def test_send_command_previous_and_start_over_use_queue_index(monkeypatch):
@@ -254,40 +141,6 @@ def test_send_command_resume_uses_players_play(monkeypatch):
     )
     asyncio.run(ma_control._send_command("http://ma:8095", "tok", "player", "resume"))
     client.players.play.assert_awaited_once_with("player")
-
-
-def test_superseded_check_is_forwarded_to_the_command(monkeypatch):
-    monkeypatch.setenv("MA_API_URL", "http://ma:8095")
-    sent = AsyncMock(return_value=True)
-    monkeypatch.setattr(ma_control, "_send_command", sent)
-    check = lambda: True  # noqa: E731 - identity is what is forwarded
-    assert ma_control.send_player_command("player", "pause", is_superseded=check)
-    sent.assert_awaited_once_with(
-        "http://ma:8095", None, "player", "pause", check, None
-    )
-
-
-def test_superseded_command_is_not_sent_after_a_lock_timeout(monkeypatch):
-    # The check must run even when the wait for a stalled background write
-    # timed out, since that is exactly when an older pause/stop is stale.
-    monkeypatch.setenv("MA_API_URL", "http://ma:8095")
-    monkeypatch.setattr(ma_control, "COMMAND_LOCK_WAIT", 0.01)
-    client = SimpleNamespace(players=SimpleNamespace(pause=AsyncMock()))
-    monkeypatch.setattr(
-        ma_control, "MusicAssistantClient", _fake_client_context(client)
-    )
-    stalled = playback_requests.write_lock("player")
-    stalled.acquire()
-    try:
-        assert (
-            ma_control.send_player_command(
-                "player", "pause", is_superseded=lambda: True
-            )
-            is False
-        )
-        client.players.pause.assert_not_awaited()
-    finally:
-        stalled.release()
 
 
 def test_command_does_not_wait_long_for_a_stalled_background_write(monkeypatch):

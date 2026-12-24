@@ -141,7 +141,7 @@ class PrivateAccessTests(unittest.TestCase):
         self.client = self.app.test_client()
         self.skill = "mine"
 
-    def invoke(self, user="owner", skill="mine"):
+    def invoke(self, user="owner", skill="mine", headers=None):
         with patch.object(
             private_access, "get_allowed_skill_id", return_value=self.skill
         ):
@@ -155,6 +155,7 @@ class PrivateAccessTests(unittest.TestCase):
                         }
                     }
                 },
+                headers=headers or {},
             )
 
     def test_skill_required_and_owner_not_restricted(self):
@@ -188,3 +189,37 @@ class PrivateAccessTests(unittest.TestCase):
                 ).status_code,
                 403,
             )
+
+    def test_simulator_skips_skill_check_for_app_auth_to_decide(self):
+        self.assertEqual(
+            self.invoke(skill="", headers={"X-Simulator-Bypass": "1"}).status_code, 200
+        )
+        self.assertEqual(
+            self.invoke(skill="", headers={"X-Simulator-Other": "1"}).status_code, 403
+        )
+
+
+def test_simulator_still_requires_app_credentials(client):
+    from test_playback import AUTH, event
+
+    access.save_allowed_skill_id("amzn1.ask.skill.mine")
+    headers = {"X-Simulator-Bypass": "true"}
+    assert client.post("/", json=event(), headers=headers).status_code == 403
+    response = client.post("/", json=event(), headers={**AUTH, **headers})
+    assert response.status_code == 200
+
+
+def test_simulator_denied_when_app_credentials_unreadable(monkeypatch, client):
+    # The root POST endpoint is exempt from app-level auth, so a simulator
+    # request that cannot have its credentials read must be denied here
+    # rather than falling through to ordinary dispatch.
+    from test_playback import event
+
+    import app as app_module
+
+    def unreadable(name):
+        raise OSError("cannot read the secret file")
+
+    monkeypatch.setattr(app_module, "get_env_secret", unreadable)
+    response = client.post("/", json=event(), headers={"X-Simulator-Bypass": "true"})
+    assert response.status_code == 403

@@ -76,12 +76,8 @@ class DeploymentError(Exception):
     """An intentionally sanitized error suitable for displaying to the owner."""
 
 
-class AmazonError(DeploymentError):
-    def __init__(self, status):
-        self.status = status
-        super().__init__(
-            f"Amazon returned HTTP {status}. Check permissions/settings and retry; reconnect for 401/403."
-        )
+# AmazonError removed (redundant subclass of DeploymentError); use
+# DeploymentError with .status attribute instead.
 
 
 def digest(value):
@@ -153,19 +149,74 @@ def oauth_config():
         raise DeploymentError(
             "Configure the Login with Amazon client ID and secret first."
         )
-    return client, secret, callback
+    locale = get_setting("LOCALE", "en-US")
+    certificate = get_setting("SKILL_CERTIFICATE_TYPE", "Trusted")
+    return client, secret, callback, locale, certificate
 
 
-def config_key(oauth=None):
+def config_key():
     """SHA256 fingerprint of the public OAuth config for change detection.
 
-    The fingerprint is stored in deployment state and backups, so it is
-    derived only from public values (client id and callback URL) and never
-    from the LWA client secret. A rotated secret is used directly at token
-    exchange time; it does not need to invalidate this fingerprint.
+    The fingerprint is stored in deployment state and backups; it must not
+    contain the LWA client secret. Only the public config (client_id,
+    callback URL, locale, certificate) is hashed. The secret is validated
+    separately at token exchange time.
     """
-    client, _, callback = oauth if oauth is not None else oauth_config()
-    return hashlib.sha256("\0".join((client, callback)).encode()).hexdigest()
+    client, _, callback, locale, cert = oauth_config()
+    return hashlib.sha256(
+        "\0".join([client, callback, locale, cert]).encode()
+    ).hexdigest()
+
+
+def _is_probe_body(body):
+    """True when a decoded response body carries this add-on's probe marker."""
+    return (
+        isinstance(body, dict)
+        and "Sign-in expired" in str(body.get("error", ""))
+        and body.get("probe") == _CALLBACK_PROBE_MARKER
+    )
+
+
+def _probe_warning(status_code, addr):
+    """Warning text for an inconclusive callback response from a public address."""
+    if status_code in (401, 403) or 300 <= status_code < 400:
+        return (
+            "The public callback URL answered HTTP "
+            f"{status_code} from {addr}, which may be a "
+            "source-dependent denial (WAF, geo, rate-limit). The "
+            "browser's path could differ, so sign-in proceeds with a "
+            "warning. If the account does not connect, check that the "
+            "public hostname forwards /ma-alexa-skill/ to this add-on "
+            "as described in the add-on docs."
+        )
+    return (
+        "The public callback URL answered HTTP "
+        f"{status_code} from {addr} instead of this add-on. "
+        "The browser's path could differ (split-horizon DNS, "
+        "hairpin). Sign-in proceeds with a warning. If the account "
+        "does not connect, check the reverse proxy route: /ma-alexa-skill/"
+        "must forward to this add-on exactly as described in the "
+        "add-on docs."
+    )
+
+
+def _callback_reached_add_on(response):
+    """True when the public callback URL answered with this add-on's own route.
+
+    A code-less callback GET is rejected with a fixed 400 JSON error containing
+    a dedicated marker before any state is touched, so only that response
+    proves the public host routed the request back here. A 404, a login
+    redirect or a frontend page from whatever serves the hostname in front of
+    the add-on means Amazon's authorization code would be stranded there and
+    the connection could never complete (add-on issue #92).
+    """
+    if response.status_code != 400:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return _is_probe_body(body)
 
 
 def atomic_write(path, content):
@@ -582,21 +633,36 @@ class DeploymentManager:
                     "Wait for the current operation before reconnecting."
                 )
             pending = self.state.get("oauth", {})
-            oauth = oauth if oauth is not None else oauth_config()
-            current_fp = config_key(oauth)
+            current_fp = config_key()
             saved_fp = pending.get("client_key")
             has_code = pending.get("code") is not None
             is_expired = pending.get("expires", 0) <= time.time()
 
             # If a valid code is already stored, do not replace the flow —
             # the original browser is completing the authorization.
-            if has_code and not is_expired and saved_fp == current_fp:
+            if has_code and not is_expired:
                 raise DeploymentError(
                     "A sign-in is already in progress with a returned code; "
                     "wait for it to complete or expire before retrying."
                 )
 
-            client, _, callback = oauth
+            # If a pending flow exists but its fingerprint no longer matches
+            # the current configuration (e.g., LWA credentials changed), allow
+            # a fresh start — the old flow is stale and would be rejected by
+            # accept_callback() anyway.
+            if saved_fp and saved_fp != current_fp:
+                # Stale flow with different config: discard it and proceed.
+                pass
+            elif pending.get("expires", 0) > time.time() and not has_code:
+                # Fresh pending flow without a code: allow retry (lost start response).
+                pass
+            elif pending.get("expires", 0) > time.time():
+                raise DeploymentError(
+                    "A sign-in is already in progress; wait for it to complete or expire before retrying."
+                )
+
+            oauth = oauth or oauth_config()
+            client, _, callback, _, _ = oauth
             state = secrets.token_urlsafe(32)
             self.state["oauth"] = {
                 "state": digest(state),
@@ -604,7 +670,7 @@ class DeploymentManager:
                 "expires": time.time() + 600,
                 # Hashed fingerprint matching config_key() for upgrade compatibility
                 # and secret safety in backups.
-                "client_key": current_fp,
+                "client_key": config_key(),
             }
             self.save()
         return "https://www.amazon.com/ap/oa?" + urlencode(
@@ -618,41 +684,60 @@ class DeploymentManager:
         )
 
     def _probe_callback(self, callback, host, public_addrs):
-        """Verify every address within one HTTP budget; failures are inconclusive."""
-        deadline = time.monotonic() + 8.0
-        verified = bool(public_addrs)
+        """Execute the bounded callback probe across all public addresses.
+
+        Returns (verified, warning, error):
+        - verified: True if at least one address returned the add-on's probe marker
+        - warning: message if inconclusive (mixed DNS, requester-dependent denial, etc.)
+        - error: "ssl" / "transport" if all addresses failed at transport level
+        """
+        deadline = time.monotonic() + 8.0  # shared budget for DNS + connect + read
+        verified = False
+        warning = None
+        last_transport_error = None
+
         for addr in public_addrs:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return False, _CALLBACK_UNVERIFIED
             session = requests.Session()
-            response = None
             session.mount("https://", _PinnedAdapter(host, addr))
+            # Disable environment trust: no .netrc, no proxy from env vars.
             session.trust_env = False
             try:
                 response = session.get(
                     callback,
-                    timeout=(min(3, remaining / 2), min(5, remaining / 2)),
+                    timeout=(3, 5),
                     allow_redirects=False,
                     stream=True,
                 )
-                content = _read_health_content(response, deadline=deadline)
-                body = json.loads(content) if content else {}
-                reached = (
-                    response.status_code == 400
-                    and isinstance(body, dict)
-                    and body.get("probe") == _CALLBACK_PROBE_MARKER
-                )
-                verified = verified and reached
-            except (requests.RequestException, ValueError):
-                verified = False
-            finally:
-                if response is not None:
-                    close = getattr(response, "close", None)
-                    if close is not None:
-                        close()
-                session.close()
-        return (True, "") if verified else (False, _CALLBACK_UNVERIFIED)
+                body_bytes = _read_health_content(response, deadline=deadline)
+            except requests.exceptions.SSLError:
+                last_transport_error = "ssl"
+                continue
+            except requests.RequestException:
+                last_transport_error = "transport"
+                continue
+
+            try:
+                body = json.loads(body_bytes.decode()) if body_bytes else {}
+            except ValueError:
+                body = {}
+
+            if response.status_code == 400 and _is_probe_body(body):
+                verified = True
+                continue  # this address is good; check others for consistency
+
+            # Non-verified response from a public address: inconclusive,
+            # including requester-dependent denials (401/403/WAF/geo).
+            warning = _probe_warning(response.status_code, addr)
+
+        # Mixed results across addresses are inconclusive: the browser or
+        # Amazon may hit the address that did not reach this add-on.
+        if warning:
+            return False, warning, None
+        if verified:
+            return True, "", None
+        if last_transport_error:
+            return False, _CALLBACK_UNVERIFIED, last_transport_error
+        return False, _CALLBACK_UNVERIFIED, "transport"
 
     def ensure_callback_reachable(self, callback):
         """Refuse Amazon sign-in while the public callback cannot arrive.
@@ -711,7 +796,23 @@ class DeploymentManager:
             )  # mixed view is not Amazon's path
 
         # Probe all public addresses; pin to each to prevent SSRF/rebinding.
-        return self._probe_callback(callback, host, public_addrs)
+        verified, warning, error = self._probe_callback(callback, host, public_addrs)
+        if error == "ssl":
+            raise DeploymentError(
+                "The public callback URL did not present a valid certificate, so "
+                "the browser would refuse to return Amazon's sign-in code there. "
+                "Fix or renew the certificate on the public hostname — a "
+                "self-signed certificate is not accepted — and connect again."
+            ) from None
+        if error == "transport":
+            return (
+                False,
+                _CALLBACK_UNVERIFIED,
+            )  # transport failure: inconclusive from here
+
+        if verified:
+            return True, ""
+        return False, warning or _CALLBACK_UNVERIFIED
 
     def accept_callback(self, state, code):
         """Public return endpoint: retain code, never connect an account here."""
@@ -732,8 +833,6 @@ class DeploymentManager:
 
     def complete_authorization(self, browser_nonce):
         with self.lock:
-            oauth = oauth_config()
-            fingerprint = config_key(oauth)
             pending = self.state.get("oauth", {})
             if (
                 pending.get("expires", 0) < time.time()
@@ -741,7 +840,7 @@ class DeploymentManager:
                 or not secrets.compare_digest(
                     pending.get("browser", ""), digest(browser_nonce)
                 )
-                or pending.get("client_key") != fingerprint
+                or pending.get("client_key") != config_key()
                 or self.state.get("phase") in BUSY
             ):
                 raise DeploymentError(
@@ -754,12 +853,11 @@ class DeploymentManager:
                 {
                     "grant_type": "authorization_code",
                     "code": pending["code"],
-                    "redirect_uri": oauth[2],
-                },
-                oauth=oauth,
+                    "redirect_uri": oauth_config()[2],
+                }
             )
             self.state.update(
-                client_key=fingerprint,
+                client_key=config_key(),
                 message="Amazon connected. Select the developer account and personal skill.",
             )
             self.save()
@@ -784,8 +882,8 @@ class DeploymentManager:
         }
         self.save()
 
-    def _token(self, payload, oauth=None):
-        client, secret, _ = oauth if oauth is not None else oauth_config()
+    def _token(self, payload):
+        client, secret, _, _, _ = oauth_config()
         try:
             response = self.http.post(
                 TOKEN_URL,
@@ -874,7 +972,11 @@ class DeploymentManager:
             self.pause(2**attempt)
             return True
         if not 200 <= response.status_code < 300:
-            raise AmazonError(response.status_code)
+            exc = DeploymentError(
+                f"Amazon returned HTTP {response.status_code}. Check permissions/settings and retry; reconnect for 401/403."
+            )
+            exc.status = response.status_code
+            raise exc
         return False
 
     def pause(self, seconds):
@@ -945,20 +1047,11 @@ class DeploymentManager:
 
     def stop(self):
         self.cancel.set()
-        if self.state.get("phase") not in BUSY:
-            return
-        # A token refresh can hold the lock across a 30s HTTP request, so never
-        # wait for it in a signal handler. A busy phase is repaired at startup.
-        if not self.lock.acquire(timeout=1):
-            return
-        try:
-            if self.state.get("phase") in BUSY:
-                self.update(
-                    phase="interrupted",
-                    message="Deployment interrupted by shutdown. Resume or review again.",
-                )
-        finally:
-            self.lock.release()
+        if self.state.get("phase") in BUSY:
+            self.update(
+                phase="interrupted",
+                message="Deployment interrupted by shutdown. Resume or review again.",
+            )
 
     def poll(self, path, label):
         deadline = time.monotonic() + 600
@@ -1159,8 +1252,8 @@ class DeploymentManager:
                 "/v1/skills",
                 json={"vendorId": review["vendor"], "manifest": review["manifest"]},
             )
-        except AmazonError as exc:
-            if 400 <= exc.status < 500:
+        except DeploymentError as exc:
+            if hasattr(exc, "status") and 400 <= exc.status < 500:
                 self.update(creation_unknown=False)
             raise
         skill = response.json().get("skillId")
@@ -1190,8 +1283,8 @@ class DeploymentManager:
                 f"/v1/skills/{quote(skill, safe='')}/imports",
                 json={"location": uploaded},
             )
-        except AmazonError as exc:
-            if 400 <= exc.status < 500:
+        except DeploymentError as exc:
+            if hasattr(exc, "status") and 400 <= exc.status < 500:
                 self.update(import_unknown=False)
             raise
         self.update(

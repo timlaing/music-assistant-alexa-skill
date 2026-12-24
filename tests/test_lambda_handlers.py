@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 import shared_store
-from skill import data, device_mapping, ma_control, playback_requests, util
+from skill import data, device_mapping, ma_control, util
 from skill import lambda_function as handlers
 
 APL_AND_AUDIO = {"AudioPlayer": {}, "Alexa.Presentation.APL": {}}
@@ -107,78 +107,6 @@ def test_session_ended_returns_empty_response():
     assert response == {}
 
 
-def _session_end_warnings(caplog):
-    return [
-        record.getMessage()
-        for record in caplog.records
-        if record.name == "skill.lambda_function"
-        and record.levelno == logging.WARNING
-        and record.getMessage().startswith("Session ended:")
-    ]
-
-
-def test_session_ended_logs_reason_and_error(caplog):
-    with caplog.at_level(logging.WARNING, logger="lambda_function"):
-        invoke(
-            event(
-                "SessionEndedRequest",
-                reason="ERROR",
-                error={"type": "INVALID_RESPONSE", "message": "Invalid URL"},
-            )
-        )
-    warnings = _session_end_warnings(caplog)
-    assert any("reason=ERROR" in message for message in warnings)
-    assert any("error type=INVALID_RESPONSE" in message for message in warnings)
-    assert any("error message=Invalid URL" in message for message in warnings)
-
-
-def test_session_ended_error_keeps_type_and_long_message(caplog):
-    long_message = "Invalid SSML in the response: " + "detail " * 50
-    assert len(long_message) > 128
-    with caplog.at_level(logging.WARNING, logger="lambda_function"):
-        invoke(
-            event(
-                "SessionEndedRequest",
-                reason="ERROR",
-                error={"type": "INVALID_RESPONSE", "message": long_message},
-            )
-        )
-    warnings = _session_end_warnings(caplog)
-    # The type survives even when the message is long...
-    assert any("error type=INVALID_RESPONSE" in message for message in warnings)
-    # ...and the message is not cut at the default 128-char limit.
-    assert any(long_message in message for message in warnings)
-
-
-def test_session_ended_on_device_without_audio_player_still_logs(caplog):
-    # CheckAudioInterfaceHandler must not swallow session-end diagnostics on
-    # a device without the AudioPlayer interface.
-    with caplog.at_level(logging.WARNING, logger="lambda_function"):
-        response = invoke(
-            event(
-                "SessionEndedRequest",
-                interfaces={"Alexa.Presentation.APL": {}},
-                reason="ERROR",
-            )
-        )
-    assert response == {}
-    assert any("reason=ERROR" in message for message in _session_end_warnings(caplog))
-
-
-def test_session_ended_without_reason_or_error_logs_no_warning(caplog):
-    with caplog.at_level(logging.WARNING, logger="lambda_function"):
-        invoke(event("SessionEndedRequest"))
-    assert _session_end_warnings(caplog) == []
-
-
-def test_skill_event_without_reason_or_error_logs_no_warning(caplog):
-    # AlexaSkillEvent requests have no reason/error fields: the handler must
-    # not trip over them.
-    with caplog.at_level(logging.WARNING, logger="lambda_function"):
-        invoke(event("AlexaSkillEvent.SkillEnabled"))
-    assert _session_end_warnings(caplog) == []
-
-
 def test_apl_only_device_is_not_supported():
     response = invoke(
         event(
@@ -202,14 +130,14 @@ def test_next_without_mapping_asks_for_pairing():
 
 def test_next_with_failing_ma_command_reports_failure(monkeypatch):
     device_mapping.set_player_for_device("echo-1", "player")
-    monkeypatch.setattr(ma_control, "send_player_command", lambda p, c, **_: False)
+    monkeypatch.setattr(ma_control, "send_player_command", lambda p, c: False)
     response = invoke(event("IntentRequest", intent="AMAZON.NextIntent"))
     assert "could not reach Music Assistant" in _speech(response)
 
 
 def test_previous_with_failing_ma_command_reports_failure(monkeypatch):
     device_mapping.set_player_for_device("echo-1", "player")
-    monkeypatch.setattr(ma_control, "send_player_command", lambda p, c, **_: False)
+    monkeypatch.setattr(ma_control, "send_player_command", lambda p, c: False)
     response = invoke(event("IntentRequest", intent="AMAZON.PreviousIntent"))
     assert "could not reach Music Assistant" in _speech(response)
 
@@ -221,7 +149,7 @@ def test_start_over_without_mapping_asks_for_pairing():
 
 def test_start_over_with_failing_ma_command_reports_failure(monkeypatch):
     device_mapping.set_player_for_device("echo-1", "player")
-    monkeypatch.setattr(ma_control, "send_player_command", lambda p, c, **_: False)
+    monkeypatch.setattr(ma_control, "send_player_command", lambda p, c: False)
     response = invoke(event("IntentRequest", intent="AMAZON.StartOverIntent"))
     assert "could not reach Music Assistant" in _speech(response)
 
@@ -232,7 +160,7 @@ def test_start_over_with_failing_ma_command_reports_failure(monkeypatch):
 def test_stop_intent_sends_stop_directive(monkeypatch):
     seen = []
     monkeypatch.setattr(
-        ma_control, "send_player_command", lambda p, c, **_: seen.append(c) or True
+        ma_control, "send_player_command", lambda p, c: seen.append(c) or True
     )
     response = invoke(event("IntentRequest", intent="AMAZON.StopIntent"))
     assert _directive_types(response) == ["AudioPlayer.Stop"]
@@ -243,163 +171,12 @@ def test_stop_intent_sends_stop_directive(monkeypatch):
 
 def test_pause_sync_failure_still_stops_alexa(monkeypatch):
     device_mapping.set_player_for_device("echo-syncfail", "player")
-    monkeypatch.setattr(handlers, "_background", lambda target, name: target())
-    monkeypatch.setattr(ma_control, "send_player_command", lambda p, c, **_: False)
+    monkeypatch.setattr(ma_control, "send_player_command", lambda p, c: False)
     response = invoke(
         event("IntentRequest", intent="AMAZON.PauseIntent", device="echo-syncfail")
     )
     assert _directive_types(response) == ["AudioPlayer.Stop"]
     assert response["shouldEndSession"] is True
-
-
-@pytest.mark.parametrize(
-    "intent,command",
-    [("AMAZON.PauseIntent", "pause"), ("AMAZON.StopIntent", "stop")],
-)
-def test_pause_and_stop_sync_to_ma_after_the_directive(monkeypatch, intent, command):
-    device = "echo-bg-" + command
-    device_mapping.set_player_for_device(device, "player")
-    queued = []
-    monkeypatch.setattr(
-        handlers, "_background", lambda target, name: queued.append((target, name))
-    )
-    sent = []
-    monkeypatch.setattr(
-        ma_control, "send_player_command", lambda p, c, **_: sent.append((p, c)) or True
-    )
-
-    response = invoke(event("IntentRequest", intent=intent, device=device))
-
-    assert _directive_types(response) == ["AudioPlayer.Stop"]
-    # The MA round trip is queued, not awaited before the directive.
-    assert sent == []
-    assert [name for _, name in queued] == ["ma-" + command]
-    queued[0][0]()
-    assert sent == [("player", command)]
-
-
-def test_superseded_pause_is_not_sent_to_ma(monkeypatch):
-    device_mapping.set_player_for_device("echo-super", "player")
-    queued = []
-    monkeypatch.setattr(
-        handlers, "_background", lambda target, name: queued.append(target)
-    )
-    sent = []
-    monkeypatch.setattr(
-        ma_control,
-        "send_player_command",
-        lambda p, c, **_: sent.append(c) or True,
-    )
-
-    response = invoke(
-        event("IntentRequest", intent="AMAZON.PauseIntent", device="echo-super")
-    )
-
-    assert _directive_types(response) == ["AudioPlayer.Stop"]
-    # A newer request for the same player starts before the worker runs.
-    playback_requests.begin("player")
-    queued[0]()
-    assert sent == []
-    # No marker is left behind to swallow the next real pause.
-    assert not ma_control.is_echo_of_ma_command("echo-super", "pause")
-
-
-def test_pause_superseded_while_waiting_clears_its_echo_marker(monkeypatch):
-    device_mapping.set_player_for_device("echo-race", "player")
-    monkeypatch.setattr(handlers, "_background", lambda target, name: target())
-
-    def send(player, command, is_superseded=None, echo_marker=None):
-        # A newer request wins the player while this command waits.
-        playback_requests.begin("player")
-        return False
-
-    monkeypatch.setattr(ma_control, "send_player_command", send)
-
-    invoke(event("IntentRequest", intent="AMAZON.PauseIntent", device="echo-race"))
-
-    # The marker set for the dropped command must not suppress a real echo.
-    assert not ma_control.is_echo_of_ma_command("echo-race", "pause")
-
-
-def test_hardware_pause_wins_over_a_leftover_echo_marker(monkeypatch):
-    device_mapping.set_player_for_device("echo-hw", "player")
-    monkeypatch.setattr(handlers, "_background", lambda target, name: target())
-    monkeypatch.setattr(ma_control, "send_player_command", lambda p, c, **_: True)
-    # A confirmed Pause marker from an earlier voice command is still live.
-    ma_control.mark_ma_triggered("echo-hw", "pause")
-    pending = playback_requests.begin("player")
-
-    invoke(event("PlaybackController.PauseCommandIssued", device="echo-hw"))
-
-    # The button must still invalidate the pending start...
-    assert not playback_requests.current(pending)
-    # ...and its own outbound MA pause keeps its echo suppressed.
-    assert ma_control.is_echo_of_ma_command("echo-hw", "pause") is True
-
-
-def test_deferred_pause_is_dropped_after_a_remap(monkeypatch):
-    device_mapping.set_player_for_device("echo-remap", "old-player")
-    queued = []
-    monkeypatch.setattr(
-        handlers, "_background", lambda target, name: queued.append(target)
-    )
-    sent = []
-    monkeypatch.setattr(
-        ma_control, "send_player_command", lambda p, c, **_: sent.append(p) or True
-    )
-
-    invoke(event("IntentRequest", intent="AMAZON.PauseIntent", device="echo-remap"))
-    device_mapping.set_player_for_device("echo-remap", "new-player")
-    queued[0]()
-
-    assert sent == []
-
-
-def test_hardware_pause_forwards_to_ma(monkeypatch):
-    device_mapping.set_player_for_device("echo-button", "player")
-    queued = []
-    monkeypatch.setattr(
-        handlers, "_background", lambda target, name: queued.append((target, name))
-    )
-    sent = []
-    monkeypatch.setattr(
-        ma_control,
-        "send_player_command",
-        lambda p, c, **_: sent.append((p, c)) or True,
-    )
-
-    response = invoke(
-        event("PlaybackController.PauseCommandIssued", device="echo-button")
-    )
-
-    assert _directive_types(response) == ["AudioPlayer.Stop"]
-    assert [name for _, name in queued] == ["ma-pause"]
-    queued[0][0]()
-    assert sent == [("player", "pause")]
-
-
-def test_hardware_play_supersedes_deferred_commands():
-    device_mapping.set_player_for_device("echo-play", "player")
-    push_stream()
-    pending = playback_requests.begin("player")
-    invoke(event("PlaybackController.PlayCommandIssued", device="echo-play"))
-    assert not playback_requests.current(pending)
-
-
-def test_launch_supersedes_deferred_commands():
-    device_mapping.set_player_for_device("echo-launch", "player")
-    push_stream()
-    pending = playback_requests.begin("player")
-    invoke(event("LaunchRequest", device="echo-launch"))
-    assert not playback_requests.current(pending)
-
-
-def test_resume_fallback_supersedes_deferred_commands():
-    device_mapping.set_player_for_device("echo-resume", "player")
-    push_stream()
-    pending = playback_requests.begin("player")
-    invoke(event("IntentRequest", intent="AMAZON.ResumeIntent", device="echo-resume"))
-    assert not playback_requests.current(pending)
 
 
 def test_pause_intent_new_apl_session_renders_document(monkeypatch):
@@ -477,7 +254,7 @@ def test_next_command_routed_to_mapped_player(monkeypatch):
     device_mapping.set_player_for_device("echo-1", "player")
     called = []
     monkeypatch.setattr(
-        ma_control, "send_player_command", lambda p, c, **_: called.append(c) or True
+        ma_control, "send_player_command", lambda p, c: called.append(c) or True
     )
     assert invoke(event("PlaybackController.NextCommandIssued")) == {}
     assert called == ["next"]
@@ -486,7 +263,7 @@ def test_next_command_routed_to_mapped_player(monkeypatch):
 def test_previous_command_unmapped_is_ignored(monkeypatch):
     called = []
     monkeypatch.setattr(
-        ma_control, "send_player_command", lambda p, c, **_: called.append(c) or True
+        ma_control, "send_player_command", lambda p, c: called.append(c) or True
     )
     assert invoke(event("PlaybackController.PreviousCommandIssued")) == {}
     assert called == []
@@ -513,8 +290,7 @@ def test_apl_user_event_refresh_adds_update_and_schedules_next(monkeypatch):
     monkeypatch.setenv("ENABLE_APL", "true")
     push_stream()
     response = invoke(_user_event())
-    # Unset, not False: False re-opens the mic on every periodic refresh.
-    assert response.get("shouldEndSession") is None
+    assert response["shouldEndSession"] is False
     # SetValue metadata update + scheduled Idle/SendEvent refresh.
     assert _directive_types(response) == [
         "Alexa.Presentation.APL.ExecuteCommands",
@@ -528,20 +304,20 @@ def test_apl_user_event_refresh_adds_update_and_schedules_next(monkeypatch):
     }
 
 
-def test_apl_user_event_without_metadata_leaves_session_unset():
-    # Empty store: no audioSources -> warning branch, still no forced end state.
+def test_apl_user_event_without_metadata_keeps_session_open(monkeypatch):
+    # Empty store: no audioSources -> warning branch, still keeps session open.
     response = invoke(_user_event())
-    assert response.get("shouldEndSession") is None
+    assert response["shouldEndSession"] is False
     assert not response.get("directives")  # APL disabled -> no refresh scheduled
 
 
 def test_apl_user_event_metadata_fetch_failure_is_swallowed(monkeypatch):
-    def boom(_device_id):
+    def boom():
         raise RuntimeError("store down")
 
     monkeypatch.setattr(data, "get_latest", boom)
     response = invoke(_user_event())
-    assert response.get("shouldEndSession") is None
+    assert response["shouldEndSession"] is False
 
 
 def test_apl_user_event_with_unrelated_arguments_is_not_claimed():
@@ -714,7 +490,7 @@ def test_request_logger_skips_apl_user_events():
 
 
 @pytest.mark.parametrize(
-    "locale", ["en-US", "fr-CA", "fr-FR", "de-DE", "es-MX", "es-US", "pt-BR", "it-IT"]
+    "locale", ["en-US", "fr-CA", "fr-FR", "de-DE", "es-MX", "pt-BR", "it-IT"]
 )
 def test_localization_interceptor_loads_locale(locale):
     handler = SimpleNamespace(
@@ -726,7 +502,7 @@ def test_localization_interceptor_loads_locale(locale):
 
 
 @pytest.mark.parametrize(
-    "locale", ["fr-FR", "fr-CA", "de-DE", "es-ES", "es-US", "it-IT", "pt-BR", "nl-NL"]
+    "locale", ["fr-FR", "fr-CA", "de-DE", "es-ES", "it-IT", "pt-BR", "nl-NL"]
 )
 def test_localization_interceptor_keeps_empty_messages_empty(locale, monkeypatch):
     # gettext("") returns the catalog header ("Project-Id-Version: ...

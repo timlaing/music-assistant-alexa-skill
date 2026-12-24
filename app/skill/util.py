@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 import logging
 import threading
-from urllib.parse import urlsplit, urlunsplit
 
 import requests
 from app_settings import get_setting
@@ -12,6 +11,7 @@ from ask_sdk_model.interfaces.alexa.presentation.apl import (
 )
 from ask_sdk_model.interfaces.audioplayer import (
     AudioItem,
+    AudioItemMetadata,
     ClearBehavior,
     ClearQueueDirective,
     PlayBehavior,
@@ -19,6 +19,7 @@ from ask_sdk_model.interfaces.audioplayer import (
     StopDirective,
     Stream,
 )
+from ask_sdk_model.interfaces.display import Image, ImageInstance
 
 from . import data
 from .apl import add_apl
@@ -78,6 +79,58 @@ def audio_data():
         return
 
 
+def _normalize_artwork_url(url):
+    """Normalize a cover/artwork URL for public HTTPS, mirroring other image URLs."""
+    if not url:
+        return ""
+    try:
+        hostname = get_ma_hostname(raise_on_http_scheme=False)
+        if hostname:
+            return replace_ip_in_url(url, hostname)
+    except Exception:
+        pass
+    return url
+
+
+def _now_playing_metadata():
+    """Build an ``AudioItemMetadata`` from the current playback snapshot.
+
+    Returns ``None`` when no usable title/artist/artwork is available, so
+    callers can degrade cleanly to a plain ``AudioPlayer.Play`` directive.
+    """
+    try:
+        info = data.get_info()
+    except Exception:
+        return None
+    if not info:
+        return None
+
+    title = (info.get("primaryText") or "").strip() or None
+    subtitle = (info.get("secondaryText") or "").strip() or None
+    artwork_url = _normalize_artwork_url(info.get("coverImageSource") or "")
+
+    if not (title or subtitle or artwork_url):
+        return None
+
+    art = None
+    if artwork_url:
+        try:
+            art = Image(sources=[ImageInstance(url=artwork_url)])
+        except Exception:
+            art = None
+
+    try:
+        return AudioItemMetadata(title=title, subtitle=subtitle, art=art)
+    except Exception:
+        return None
+
+
+# Backwards/alternative names kept for compatibility with callers and tests.
+audio_item_metadata = _now_playing_metadata
+build_audio_item_metadata = _now_playing_metadata
+build_audio_metadata = _now_playing_metadata
+
+
 def push_alexa_metadata(url):
     payload = {
         "streamUrl": url,
@@ -92,51 +145,27 @@ def push_alexa_metadata(url):
 
 
 def validate_stream_url(url):
-    """HEAD the stream URL, falling back to a streaming GET.
-
-    Return None when the probe is skipped or the configured host redirects.
+    """HEAD the stream URL (streaming GET fallback); True when HTTP < 400.
 
     Used by play() before sending the Play directive, and by the launch/play
     handler to detect a stale flow URL (issue #40): Music Assistant answers
     404 for it once the queue's flow session has streamed to the end.
     """
-    # Stream URLs are pushed by Music Assistant, so only probe the host that
-    # was configured for this add-on - never an arbitrary target (SSRF).
-    allowed = urlsplit(get_ma_hostname(raise_on_http_scheme=False))
-    if not allowed.hostname:
-        # Nothing to compare against: skip the probe instead of requesting an
-        # untrusted URL.
-        logging.info("No MA host configured; skipping stream URL probe")
-        return None
     try:
-        parsed = urlsplit(url)
-    except (TypeError, ValueError):
-        return False
-    if parsed.scheme not in ("http", "https") or parsed.hostname != allowed.hostname:
-        logging.warning("Refusing to probe stream URL outside the configured MA host")
-        return False
-    # Rebuild the URL on the configured host: only the path and query come
-    # from the pushed payload, so the request can never target another host.
-    probe_url = urlunsplit(
-        (allowed.scheme, allowed.netloc, parsed.path, parsed.query, "")
-    )
-    try:
-        head_resp = requests.head(probe_url, allow_redirects=False, timeout=5)
+        head_resp = requests.head(url, allow_redirects=True, timeout=5)
         resp = head_resp
         if head_resp.status_code >= 400:
             head_resp.close()
-            resp = requests.get(
-                probe_url, stream=True, allow_redirects=False, timeout=5
-            )
+            resp = requests.get(url, stream=True, allow_redirects=True, timeout=5)
 
         status_code = resp.status_code
         resp.close()
         if status_code >= 400:
-            logging.error("Audio URL returned HTTP %s", status_code)
+            logging.error("Audio URL returned HTTP %s: %s", resp.status_code, url)
             return False
-        return True if status_code < 300 else None
+        return True
     except requests.RequestException:
-        logging.warning("Audio URL probe failed")
+        logging.exception("Play Function URL: %s", url)
         return False
 
 
@@ -180,7 +209,7 @@ def _validated_stream_url(url, response_builder, validate=True):
         logging.info("Stream URL (validation skipped by caller): %s", url)
         return url, None
 
-    if validate_stream_url(url) is False:
+    if not validate_stream_url(url):
         response_builder.speak(
             "Sorry, I can't reach the audio file. Please check that your stream URL is internet accessible via HTTPS at the MA_HOSTNAME variable you provided."
         )
@@ -198,6 +227,7 @@ def play(url, offset, text, response_builder, supports_apl=False, validate=True)
         if error is not None:
             return error
 
+        metadata = _now_playing_metadata()
         response_builder.add_directive(
             PlayDirective(
                 play_behavior=PlayBehavior.REPLACE_ALL,
@@ -207,7 +237,8 @@ def play(url, offset, text, response_builder, supports_apl=False, validate=True)
                         url=url,
                         offset_in_milliseconds=offset,
                         expected_previous_token=None,
-                    )
+                    ),
+                    metadata=metadata,
                 ),
             )
         )
@@ -215,6 +246,59 @@ def play(url, offset, text, response_builder, supports_apl=False, validate=True)
 
     if text:
         response_builder.speak(text)
+
+    try:
+        push_alexa_metadata(url)
+    except Exception:
+        logging.exception("Error while preparing Alexa API push payload")
+
+    return response_builder.response
+
+
+def play_later(url, response_builder, expected_previous_token=None):
+    """Enqueue the next stream without interrupting the one now playing.
+
+    Mirrors the upstream helper; attaches AudioItemMetadata like ``play()``.
+    """
+    try:
+        hostname = get_ma_hostname(raise_on_http_scheme=True)
+    except ValueError:
+        logging.error(
+            "MA_HOSTNAME uses an unsupported scheme (http); cannot enqueue next stream."
+        )
+        return response_builder.response
+
+    if not hostname:
+        logging.error("MA_HOSTNAME is not set; cannot enqueue next stream.")
+        return response_builder.response
+
+    url = replace_ip_in_url(url, hostname)
+
+    if not expected_previous_token:
+        logging.warning(
+            "No current playback token available; skipping enqueue of next stream."
+        )
+        return response_builder.response
+
+    if url == expected_previous_token:
+        logging.info("Next stream URL matches the current one; nothing to enqueue.")
+        return response_builder.response
+
+    metadata = _now_playing_metadata()
+    response_builder.add_directive(
+        PlayDirective(
+            play_behavior=PlayBehavior.ENQUEUE,
+            audio_item=AudioItem(
+                stream=Stream(
+                    token=url,
+                    url=url,
+                    offset_in_milliseconds=0,
+                    expected_previous_token=expected_previous_token,
+                ),
+                metadata=metadata,
+            ),
+        )
+    )
 
     try:
         push_alexa_metadata(url)

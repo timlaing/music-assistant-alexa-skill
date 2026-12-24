@@ -286,9 +286,8 @@ def test_full_form_boolean_settings_and_request_control_credentials(monkeypatch)
 
     called = []
 
-    async def command(url, token, player, action, is_superseded=None, echo_marker=None):
+    async def command(url, token, player, action):
         called.append((url, token, player, action))
-        return True
 
     monkeypatch.setattr(ma_control, "_send_command", command)
     assert ma_control.send_player_command("player", "next")
