@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 import logging
+import os
+import re
 import threading
 from urllib.parse import urlsplit, urlunsplit
 
 import requests
 from app_settings import get_setting
+from urllib.parse import quote
 from ask_sdk_model.interfaces.alexa.presentation.apl import (
     ControlMediaCommand,
     ExecuteCommandsDirective,
@@ -66,6 +69,42 @@ def get_ma_hostname(raise_on_http_scheme=True):
         if raise_on_http_scheme:
             raise
         return ""
+
+
+_IMAGEPROXY_URL_RE = re.compile(
+    r"^https?://[^/]+(/imageproxy/[0-9a-fA-F]{16,128}(?:\?.*)?)$"
+)
+
+
+def rewrite_apl_image_url(url):
+    """Rewrite MA imageproxy URLs to SKILL_HOSTNAME proxy first (when enabled)
+    or MA_HOSTNAME."""
+    if not url or not isinstance(url, str):
+        return url
+    proxy_via_skill = os.environ.get("IMAGE_PROXY_VIA_SKILL", "false").lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    skill_host_raw = (
+        os.environ.get("SKILL_HOSTNAME", "").strip().strip("\"' ").rstrip("/")
+    )
+    if proxy_via_skill and skill_host_raw:
+        if skill_host_raw.startswith("https://"):
+            skill_base = skill_host_raw
+        else:
+            skill_base = "https://" + skill_host_raw.removeprefix("http://")
+        match = _IMAGEPROXY_URL_RE.match(url)
+        if match:
+            return quote(f"{skill_base}{match.group(1)}", safe=":/%?=&")
+    try:
+        ma_host = get_ma_hostname(raise_on_http_scheme=False)
+    except ValueError:
+        ma_host = ""
+    if ma_host:
+        return replace_ip_in_url(url, ma_host)
+    return quote(url, safe=":/%?=&")
 
 
 def replace_ip_in_url(url, hostname):
