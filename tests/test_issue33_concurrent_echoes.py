@@ -113,7 +113,7 @@ def test_stale_url_refresh_ignores_another_players_push(monkeypatch):
     monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
     monkeypatch.setattr(handlers, "_REFRESH_WAIT_SECONDS", 0.05)
     monkeypatch.setattr(handlers, "_REFRESH_POLL_SECONDS", 0.01)
-    monkeypatch.setattr(util, "validate_stream_url", lambda url, **_: False)
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
     shared_store.set_ma({"streamUrl": STALE_MARS, "title": "t", "playerId": "Mars"})
     sent = []
 
@@ -141,7 +141,7 @@ def test_stale_url_refresh_picks_up_its_own_players_fresh_push(monkeypatch):
     monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
     monkeypatch.setattr(handlers, "_REFRESH_WAIT_SECONDS", 1)
     monkeypatch.setattr(handlers, "_REFRESH_POLL_SECONDS", 0.01)
-    monkeypatch.setattr(util, "validate_stream_url", lambda url, **_: False)
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
     shared_store.set_ma({"streamUrl": STALE_MARS, "title": "t", "playerId": "Mars"})
 
     def fake_send(player, command, **_):

@@ -1,10 +1,9 @@
 import os
 import subprocess
 import sys
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Barrier, Event
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -496,7 +495,7 @@ def test_launch_refreshes_stale_stream_url(monkeypatch, echo_marks):
     monkeypatch.setattr(handlers, "_REFRESH_WAIT_SECONDS", 1)
     monkeypatch.setattr(handlers, "_REFRESH_POLL_SECONDS", 0.01)
     shared_store.set_ma({"streamUrl": STALE_URL, "title": "Track"})
-    monkeypatch.setattr(util, "validate_stream_url", lambda url, **_: False)
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
     sent = []
 
     def fake_send(player, command, **_):
@@ -516,7 +515,7 @@ def test_launch_refreshes_stale_stream_url(monkeypatch, echo_marks):
 def test_launch_stale_url_unmapped_device_speaks(monkeypatch, echo_marks):
     monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
     shared_store.set_ma({"streamUrl": STALE_URL, "title": "Track"})
-    monkeypatch.setattr(util, "validate_stream_url", lambda url, **_: False)
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
     sent = []
     monkeypatch.setattr(
         ma_control,
@@ -535,7 +534,7 @@ def test_launch_stale_url_refresh_timeout_speaks_error(monkeypatch, echo_marks):
     monkeypatch.setattr(handlers, "_REFRESH_WAIT_SECONDS", 0.05)
     monkeypatch.setattr(handlers, "_REFRESH_POLL_SECONDS", 0.01)
     shared_store.set_ma({"streamUrl": STALE_URL, "title": "Track"})
-    monkeypatch.setattr(util, "validate_stream_url", lambda url, **_: False)
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
     monkeypatch.setattr(
         ma_control, "send_player_command", lambda player, cmd, **_: True
     )
@@ -559,17 +558,14 @@ FRESH_URL = "https://streams.example.com/music/flow/fresh.mp3"
 def test_launch_refreshes_stale_stream_url_via_ma_resume(monkeypatch):
     device_mapping.set_player_for_device("echo-1", "ma-player")
     monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
-    monkeypatch.setattr(util, "validate_stream_url", lambda url, **_: False)
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
     monkeypatch.setattr(handlers, "_REFRESH_POLL_SECONDS", 0.01)
     monkeypatch.setattr(handlers, "_REFRESH_WAIT_SECONDS", 1)
     shared_store.set_ma({"streamUrl": STALE_URL, "title": "t"})
     sent = []
 
-    def fake_send(player, command, **kwargs):
+    def fake_send(player, command, **_):
         sent.append((player, command))
-        ma_control.confirm_ma_triggered(
-            "echo-1", "play_refresh", kwargs.get("echo_marker")
-        )
         # MA starts a new flow session and pushes its URL, as /ma/push-url would.
         shared_store.set_ma({"streamUrl": FRESH_URL, "title": "t"})
         return True
@@ -584,55 +580,9 @@ def test_launch_refreshes_stale_stream_url_via_ma_resume(monkeypatch):
     assert ma_control.is_echo_of_ma_command("echo-1", "play_refresh")
 
 
-def test_launch_refreshes_when_stream_url_cannot_be_probed(monkeypatch):
-    device_mapping.set_player_for_device("echo-1", "ma-player")
-    monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
-    # No probe could be made (e.g. no configured MA host): refresh anyway.
-    monkeypatch.setattr(util, "validate_stream_url", lambda url, **_: None)
-    monkeypatch.setattr(handlers, "_REFRESH_POLL_SECONDS", 0.01)
-    monkeypatch.setattr(handlers, "_REFRESH_WAIT_SECONDS", 1)
-    shared_store.set_ma({"streamUrl": STALE_URL, "title": "t"})
-    sent = []
-
-    def fake_send(player, command, **_):
-        sent.append((player, command))
-        shared_store.set_ma({"streamUrl": FRESH_URL, "title": "t"})
-        return True
-
-    monkeypatch.setattr(ma_control, "send_player_command", fake_send)
-    response = invoke(event())
-
-    assert sent == [("ma-player", "resume")]
-    assert response["directives"][0]["audioItem"]["stream"]["url"] == FRESH_URL
-
-
-def test_launch_refresh_not_sent_clears_echo_marker(monkeypatch):
-    device_mapping.set_player_for_device("echo-1", "ma-player")
-    monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
-    monkeypatch.setattr(util, "validate_stream_url", lambda url, **_: False)
-    shared_store.set_ma({"streamUrl": STALE_URL, "title": "t"})
-    monkeypatch.setattr(ma_control, "send_player_command", lambda *a, **k: False)
-
-    invoke(event())
-
-    # The failed refresh never reached MA, so no echo is coming: a genuine
-    # ResumeIntent must not be swallowed.
-    assert ma_control.is_echo_of_ma_command("echo-1", "play_refresh") is False
-
-
-def test_launch_unmapped_device_plays_when_probe_skipped(monkeypatch):
-    monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
-    # No probe was possible (no configured MA host) and no mapping exists:
-    # playback continues with the stored URL instead of the pairing error.
-    monkeypatch.setattr(util, "validate_stream_url", lambda url, **_: None)
-    shared_store.set_ma({"streamUrl": FRESH_URL, "title": "t"})
-    response = invoke(event())
-    assert response["directives"][0]["audioItem"]["stream"]["url"] == FRESH_URL
-
-
 def test_launch_stale_url_unmapped_device_speaks_not_mapped(monkeypatch):
     monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
-    monkeypatch.setattr(util, "validate_stream_url", lambda url, **_: False)
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
     shared_store.set_ma({"streamUrl": STALE_URL, "title": "t"})
 
     response = invoke(event())
@@ -646,20 +596,16 @@ def test_launch_stale_url_unmapped_device_speaks_not_mapped(monkeypatch):
 def test_launch_refresh_timeout_speaks_reachability_error(monkeypatch):
     device_mapping.set_player_for_device("echo-1", "ma-player")
     monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
-    monkeypatch.setattr(util, "validate_stream_url", lambda url, **_: False)
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
     monkeypatch.setattr(handlers, "_REFRESH_POLL_SECONDS", 0.01)
     monkeypatch.setattr(handlers, "_REFRESH_WAIT_SECONDS", 0.05)
     shared_store.set_ma({"streamUrl": STALE_URL, "title": "t"})
     sent = []
-
-    def fake_send(player, command, **kwargs):
-        sent.append((player, command))
-        ma_control.confirm_ma_triggered(
-            "echo-1", "play_refresh", kwargs.get("echo_marker")
-        )
-        return True
-
-    monkeypatch.setattr(ma_control, "send_player_command", fake_send)
+    monkeypatch.setattr(
+        ma_control,
+        "send_player_command",
+        lambda player, command, **_: sent.append((player, command)) or True,
+    )
 
     response = invoke(event())
 
@@ -670,35 +616,9 @@ def test_launch_refresh_timeout_speaks_reachability_error(monkeypatch):
     assert ma_control.is_echo_of_ma_command("echo-1", "play_refresh")
 
 
-def test_launch_refresh_is_bounded_by_total_deadline(monkeypatch):
-    device_mapping.set_player_for_device("echo-1", "ma-player")
-    monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
-    monkeypatch.setattr(util, "validate_stream_url", lambda url, **_: False)
-    monkeypatch.setattr(handlers, "_REFRESH_TOTAL_SECONDS", 0.05)
-    monkeypatch.setattr(handlers, "_REFRESH_WAIT_SECONDS", 0.05)
-    monkeypatch.setattr(handlers, "_REFRESH_POLL_SECONDS", 0.01)
-    shared_store.set_ma({"streamUrl": STALE_URL, "title": "t"})
-    release = Event()
-
-    def slow_send(player, command, **_):
-        release.wait(1)
-        return True
-
-    monkeypatch.setattr(ma_control, "send_player_command", slow_send)
-    started = time.monotonic()
-    try:
-        response = invoke(event())
-    finally:
-        release.set()
-    # The handler answers without waiting for the stuck MA call.
-    assert time.monotonic() - started < 0.9
-    assert "can't reach the audio file" in response["outputSpeech"]["ssml"]
-
-
 def test_resume_swallows_play_refresh_echo_once():
     shared_store.set_ma({"streamUrl": FRESH_URL, "title": "t"})
-    marker = ma_control.mark_ma_triggered("echo-1", "play_refresh")
-    ma_control.confirm_ma_triggered("echo-1", "play_refresh", marker)
+    ma_control.mark_ma_triggered("echo-1", "play_refresh")
 
     echoed = invoke(event("IntentRequest", intent="AMAZON.ResumeIntent"))
     assert not echoed.get("directives")
@@ -712,7 +632,7 @@ def test_resume_swallows_play_refresh_echo_once():
 def test_launch_stale_detection_skipped_when_validation_disabled(monkeypatch):
     device_mapping.set_player_for_device("echo-1", "ma-player")
 
-    def must_not_run(url, **_):
+    def must_not_run(url):
         raise AssertionError(
             "stream URL must not be validated when SKIP_URL_VALIDATION is set"
         )

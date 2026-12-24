@@ -108,31 +108,25 @@ def clear_ma_triggered(device_id, command, marker):
 
 
 def is_echo_of_ma_command(device_id, command):
-    """Check (and consume) whether this looks like the echo of our own MA command.
-
-    A pending marker (the command has not been sent yet) never matches: no
-    echo can exist before the MA call, so the request is genuine. The marker
-    is kept for the eventual send, unless a newer request or a remap has
-    superseded it.
-    """
+    """Check (and consume) whether this looks like the echo of our own MA command."""
     if not device_id:
         return False
     key = (device_id, command)
     with _recent_lock:
-        marker = _recent_ma_triggered.get(key)
+        marker = _recent_ma_triggered.pop(key, None)
     if marker is None or marker.expires_at < time.time():
         return False
-    if not marker.sent:
-        if marker.ticket is not None and (
+    if (
+        not marker.sent
+        and marker.ticket is not None
+        and (
             not playback_requests.current(marker.ticket)
             or device_mapping.get_player_for_device(device_id) != marker.ticket[0]
-        ):
-            # Superseded before it was sent: drop it.
-            with _recent_lock:
-                _recent_ma_triggered.pop(key, None)
+        )
+    ):
+        # The command was never sent: a newer request (or a remap) superseded
+        # it, so this request must be allowed to reach MA.
         return False
-    with _recent_lock:
-        _recent_ma_triggered.pop(key, None)
     return True
 
 
@@ -156,23 +150,17 @@ async def _pause_or_stop(action, player_id, superseded, echo_marker):
     """Run one pause/stop unless superseded, keeping its echo marker honest."""
     if superseded:
         return False
-    _commit_echo_marker(echo_marker)
+    if echo_marker is not None:
+        # The echo can only follow the actual call, and it may arrive before
+        # the worker confirms the marker: commit it here, after the last
+        # supersession check. The suppression window starts at the call, not
+        # at marker creation, since connecting can take a while.
+        echo_marker.expires_at = time.time() + _ECHO_SUPPRESS_SECONDS
+        echo_marker.sent = True
     # A failure here is ambiguous (the command may have reached MA), so the
     # marker is deliberately left committed; the worker lets it expire.
     await action(player_id)
     return True
-
-
-def _commit_echo_marker(echo_marker):
-    """Start the echo suppression window right before the MA call.
-
-    The echo can only follow the actual call, and it may arrive before the
-    worker confirms the marker, so it is committed here. The window starts at
-    the call, not at marker creation, since connecting can take a while.
-    """
-    if echo_marker is not None:
-        echo_marker.expires_at = time.time() + _ECHO_SUPPRESS_SECONDS
-        echo_marker.sent = True
 
 
 async def _send_command(
@@ -204,7 +192,6 @@ async def _send_command(
             # Not players.resume(): the alexa provider only overrides
             # play(), which is what speaks the AMAZON.ResumeIntent
             # utterance back into the device.
-            _commit_echo_marker(echo_marker)
             await client.players.play(player_id)
         else:
             raise ValueError(f"Unsupported MA command: {command}")
@@ -292,9 +279,8 @@ def send_player_command(player_id, command, is_superseded=None, echo_marker=None
     # A stalled background start can hold the lock for long, and Alexa waits only
     # 8 s for the answer; the command has superseded that start, so go ahead.
     locked = lock.acquire(timeout=COMMAND_LOCK_WAIT)
-    connect_failed = False
     try:
-        sent = bool(
+        return bool(
             asyncio.run(
                 _send_command(
                     server_url,
@@ -307,19 +293,14 @@ def send_player_command(player_id, command, is_superseded=None, echo_marker=None
             )
         )
     except (CannotConnect, ConnectionFailed, InvalidServerVersion):
-        # Do not log the server URL or the exception text: both may embed the
-        # MA API URL/token.
-        connect_failed = True
-        sent = False
+        logger.error("Could not connect to Music Assistant")
+        return False
     except MusicAssistantError:
-        logger.exception("Music Assistant rejected the command for the player")
+        logger.error("Music Assistant rejected %s command", command)
         return False
     except Exception:
-        logger.exception("Unexpected error sending a command to MA player")
+        logger.error("Unexpected error sending %s command to Music Assistant", command)
         return False
     finally:
         if locked:
             lock.release()
-    if connect_failed:
-        logger.error("Could not connect to Music Assistant")
-    return sent

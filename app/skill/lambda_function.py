@@ -281,13 +281,34 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
         # Alexa (issue #40): Music Assistant answers 404 for it once the
         # queue's flow session has streamed to the end, and playback of a
         # stale URL fails with no way to recover.
-        validate, probe_timeout = True, None
+        validate = True
         if not util.skip_url_validation():
-            url, validate, probe_timeout, error = _validate_or_refresh_stream_url(
-                handler_input, url
-            )
-            if error is not None:
-                return error
+            if util.validate_stream_url(url):
+                # Already proven reachable - don't HEAD it again in play().
+                validate = False
+            else:
+                logger.info(
+                    "Stored stream URL failed validation; refreshing via MA resume"
+                )
+                device_id = _device_id_from(handler_input)
+                player_id = device_mapping.get_player_for_device(device_id)
+                if not player_id:
+                    logger.warning(
+                        "No MA player mapped for device_id=%s; cannot refresh stale URL",
+                        _sanitize_log_value(device_id),
+                    )
+                    handler_input.response_builder.speak(
+                        _(data.DEVICE_NOT_MAPPED_MSG)
+                    ).set_should_end_session(True)
+                    return handler_input.response_builder.response
+
+                refreshed = _refresh_stream_url(device_id, player_id)
+                if refreshed:
+                    url = refreshed
+                    validate = False
+                # On refresh failure fall through with the stored URL and
+                # validate=True: play()'s validation speaks the usual
+                # reachability error instead of silently serving a 404 URL.
 
         _supersede_pending_playback(handler_input)
         return util.play(
@@ -297,7 +318,6 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
             response_builder=handler_input.response_builder,
             supports_apl=_supports_apl(handler_input),
             validate=validate,
-            probe_timeout=probe_timeout,
         )
 
 
@@ -467,44 +487,9 @@ def _supersede_pending_playback(handler_input):
 # URL after asking it to resume, and the polling interval while waiting.
 _REFRESH_WAIT_SECONDS = 2.5
 _REFRESH_POLL_SECONDS = 0.25
-# Upper bound for the whole refresh (lock, connection, command and polling):
-# the handler must answer within Alexa's 8 s deadline, falling back to the
-# stored URL rather than keeping the request open.
-_REFRESH_TOTAL_SECONDS = 5.0
-# Budget for everything the launch handler does before answering (probe,
-# refresh, fallback probe), leaving a margin under Alexa's 8 s deadline.
-_RESPONSE_BUDGET_SECONDS = 7.0
 
 
-def _refresh_stream_url(device_id, player_id, timeout=_REFRESH_TOTAL_SECONDS):
-    """Refresh the stream URL, waiting at most `timeout` seconds.
-
-    The wait is also capped at _REFRESH_TOTAL_SECONDS. The MA work runs in a
-    daemon thread: when it overruns, the caller falls back to the stored URL
-    while the worker finishes on its own (its echo marker bookkeeping stays
-    correct either way).
-    """
-    budget = max(0.0, min(timeout, _REFRESH_TOTAL_SECONDS))
-    if budget <= 0:
-        logger.warning("No time left to refresh the stream URL via MA resume")
-        return None
-    result = {}
-    finished = threading.Event()
-
-    def work():
-        try:
-            result["url"] = _refresh_stream_url_blocking(device_id, player_id)
-        finally:
-            finished.set()
-
-    threading.Thread(target=work, name="stream-refresh", daemon=True).start()
-    if not finished.wait(budget):
-        logger.warning("Timed out refreshing the stream URL via MA resume")
-        return None
-    return result.get("url")
-
-
-def _refresh_stream_url_blocking(device_id, player_id):
+def _refresh_stream_url(device_id, player_id):
     """Ask MA to resume `player_id` and return a freshly pushed URL.
 
     Music Assistant flow stream URLs are one-shot: once the queue's flow
@@ -525,12 +510,8 @@ def _refresh_stream_url_blocking(device_id, player_id):
     # into the device when it receives players.play(); that echo is a side
     # effect of this refresh, not a user resume, so ResumeIntentHandler
     # swallows exactly this token instead of playing a second time.
-    marker = ma_control.mark_ma_triggered(device_id, "play_refresh")
-    if not ma_control.send_player_command(player_id, "resume", echo_marker=marker):
-        # A call that never reached MA cannot produce an echo: drop the
-        # marker so a genuine ResumeIntent is not swallowed for its window.
-        if marker is not None and not marker.sent:
-            ma_control.clear_ma_triggered(device_id, "play_refresh", marker)
+    ma_control.mark_ma_triggered(device_id, "play_refresh")
+    if not ma_control.send_player_command(player_id, "resume"):
         return None
 
     deadline = time.monotonic() + _REFRESH_WAIT_SECONDS
@@ -548,53 +529,6 @@ def _refresh_stream_url_blocking(device_id, player_id):
 
     logger.warning("Timed out waiting for MA to push a fresh stream URL")
     return None
-
-
-def _validate_or_refresh_stream_url(handler_input, url):
-    """Probe `url`, refreshing via MA when it cannot be confirmed reachable.
-
-    All steps share one response deadline so their sum stays inside Alexa's
-    timeout. Returns (url, validate, probe_timeout, error_response):
-    `probe_timeout` bounds the fallback probe in play(), and `error_response`
-    is the pairing error when an unmapped device's URL is definitively stale.
-    """
-    deadline = time.monotonic() + _RESPONSE_BUDGET_SECONDS
-    reachable = util.validate_stream_url(
-        url, timeout=max(0.1, deadline - time.monotonic())
-    )
-    if reachable is True:
-        # Already proven reachable - don't HEAD it again in play().
-        return url, False, None, None
-    _ = handler_input.attributes_manager.request_attributes["_"]
-    logger.info("Stored stream URL not confirmed reachable; refreshing via MA resume")
-    device_id = _device_id_from(handler_input)
-    player_id = device_mapping.get_player_for_device(device_id)
-    if player_id:
-        refreshed = _refresh_stream_url(
-            device_id, player_id, timeout=max(0.0, deadline - time.monotonic())
-        )
-        if refreshed:
-            return refreshed, False, None, None
-        remaining = max(0.0, deadline - time.monotonic())
-        # Only re-probe in play() when time remains for it.
-        return url, remaining > 0, remaining or None, None
-    if reachable is False:
-        logger.warning(
-            "No MA player mapped for device_id=%s; cannot refresh stale URL",
-            _sanitize_log_value(device_id),
-        )
-        handler_input.response_builder.speak(
-            _(data.DEVICE_NOT_MAPPED_MSG)
-        ).set_should_end_session(True)
-        return url, True, None, handler_input.response_builder.response
-    # No probe occurred (no configured MA host) and the device is unmapped:
-    # nothing to refresh. Keep the stored URL so APL playback, which supports
-    # unmapped devices, still renders it; play() proceeds optimistically.
-    logger.info(
-        "No MA player mapped for device_id=%s; skipping stale-URL refresh",
-        _sanitize_log_value(device_id),
-    )
-    return url, True, None, None
 
 
 class NextOrPreviousIntentHandler(AbstractRequestHandler):

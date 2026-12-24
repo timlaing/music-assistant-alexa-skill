@@ -202,17 +202,7 @@ def test_validate_stream_url_skips_probe_without_configured_host(monkeypatch):
         raise AssertionError("probe must be skipped without a configured host")
 
     monkeypatch.setattr(util.requests, "head", unexpected_head)
-    assert util.validate_stream_url("https://streams.example.com/song.mp3") is None
-
-
-def test_play_proceeds_when_url_cannot_be_probed(monkeypatch):
-    monkeypatch.setenv("MA_HOSTNAME", "https://streams.example.com/music")
-    monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
-    monkeypatch.setattr(util, "validate_stream_url", lambda url, **_: None)
-    response = util.play(
-        "https://streams.example.com/music/song.mp3", 0, None, _builder()
-    )
-    assert _directive_types(response) == ["AudioPlayer.Play"]
+    assert util.validate_stream_url("https://streams.example.com/song.mp3") is True
 
 
 def test_validate_stream_url_rejects_other_hosts_and_schemes(monkeypatch):
@@ -226,17 +216,23 @@ def test_validate_stream_url_rejects_other_hosts_and_schemes(monkeypatch):
     assert util.validate_stream_url("ftp://streams.example.com/song.mp3") is False
 
 
-def test_validate_stream_url_does_not_follow_redirects(monkeypatch):
-    monkeypatch.setenv("MA_HOSTNAME", "https://streams.example.com/music")
+@pytest.mark.parametrize("head_status", [302, 405])
+def test_validate_stream_url_does_not_follow_redirects(monkeypatch, head_status):
+    monkeypatch.setenv("MA_HOSTNAME", "https://streams.example.com")
     calls = []
 
-    def head(url, **kwargs):
-        calls.append(kwargs)
-        return _FakeResp(302)
+    def request(method, status):
+        def response(url, *, allow_redirects, **kwargs):
+            assert allow_redirects is False
+            calls.append(method)
+            return _FakeResp(status)
 
-    monkeypatch.setattr(util.requests, "head", head)
-    assert util.validate_stream_url("https://streams.example.com/song.mp3") is None
-    assert calls[0]["allow_redirects"] is False
+        return response
+
+    monkeypatch.setattr(util.requests, "head", request("HEAD", head_status))
+    monkeypatch.setattr(util.requests, "get", request("GET", 302))
+    assert util.validate_stream_url("https://streams.example.com/song.mp3") is True
+    assert calls == (["HEAD"] if head_status == 302 else ["HEAD", "GET"])
 
 
 def test_validate_stream_url_probes_configured_host(monkeypatch):
