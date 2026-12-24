@@ -1,7 +1,9 @@
 """The ID of the Alexa skill this service answers for.
 
-The ``SKILL_ID`` environment variable wins. Without it, the ID the setup page
-saved when it created (or reused) the skill is read from the ASK credentials
+The ``SKILL_ID`` environment variable wins. Without it, the live verified
+restriction recorded by the setup wizard is authoritative: deployments made
+before the ASK-directory file existed still know their skill ID. Otherwise the
+ID saved when the skill was created (or reused) is read from the ASK credentials
 directory, which is the persistent ``/root/.ask`` volume in Docker, so it
 survives container restarts.
 """
@@ -23,10 +25,18 @@ def skill_id_file() -> Path:
 
 
 def get_skill_id() -> str:
-    """Return the skill ID from ``SKILL_ID`` or the saved file, or ``''``."""
+    """Return the ``SKILL_ID`` override, verified ID, saved file ID, or ``''``."""
     configured = (os.environ.get("SKILL_ID") or "").strip()
     if configured:
         return configured
+    # Existing wizard deployments recorded their verified ID in
+    # private_access before this file existed; read that live restriction so
+    # /alexa/intents reports it without waiting for setup to run again.
+    from private_access import get_allowed_skill_id
+
+    verified = get_allowed_skill_id()
+    if verified:
+        return verified
     try:
         saved = skill_id_file().read_text(encoding="utf-8").strip()
     except OSError:
