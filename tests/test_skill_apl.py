@@ -47,6 +47,24 @@ def test_add_apl_injects_metadata_into_document():
     assert video["autoplay"] is True
 
 
+def test_add_apl_uses_skill_proxy_artwork(monkeypatch):
+    monkeypatch.setenv("IMAGE_PROXY_VIA_SKILL", "true")
+    monkeypatch.setenv("SKILL_HOSTNAME", "https://alexa.example.com/ma-alexa-skill/")
+    shared_store.set_ma(
+        {
+            "streamUrl": "https://streams.example.com/music/song.mp3",
+            "title": "Song",
+            "imageUrl": "http://192.168.1.10:8095/imageproxy/0123456789abcdef?size=256&fmt=webp",
+        }
+    )
+    builder = ResponseFactory()
+    apl.add_apl(builder)
+    item = _directive(builder).document["mainTemplate"]["items"][0]
+    expected = "https://alexa.example.com/ma-alexa-skill/imageproxy/0123456789abcdef?size=256&fmt=webp"
+    assert item["coverImageSource"] == expected
+    assert item["backgroundImageSource"] == expected
+
+
 def test_add_apl_start_paused_disables_autoplay():
     shared_store.set_ma(
         {"streamUrl": "https://streams.example.com/music/song.mp3", "title": "Song"}

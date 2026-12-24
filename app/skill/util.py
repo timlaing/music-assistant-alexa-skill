@@ -74,11 +74,35 @@ def get_ma_hostname(raise_on_http_scheme=True):
 _IMAGEPROXY_URL_RE = re.compile(
     r"^https?://[^/]+(/imageproxy/[0-9a-fA-F]{16,128}(?:\?.*)?)$"
 )
+_HTTPS_SCHEME = "https://"
 
 
-def rewrite_apl_image_url(url):
-    """Rewrite MA imageproxy URLs to SKILL_HOSTNAME proxy first (when enabled)
-    or MA_HOSTNAME."""
+def _image_proxy_base():
+    """Resolve the effective public skill endpoint for the /imageproxy/ route."""
+    from public_urls import public_base
+
+    try:
+        raw = (
+            str(get_setting("SKILL_HOSTNAME", "") or "")
+            .strip()
+            .strip("\"' ")
+            .rstrip("/")
+        )
+        if not raw:
+            return ""
+        if "://" in raw:
+            if not raw.startswith((_HTTPS_SCHEME, "http://")):
+                return ""
+            raw = _HTTPS_SCHEME + raw.split("://", 1)[1]
+        else:
+            raw = _HTTPS_SCHEME + raw
+        return public_base(raw)
+    except (ValueError, OSError):
+        return ""
+
+
+def _proxy_image_url(url):
+    """Return the skill-proxy URL for MA /imageproxy/<hex> artwork, else url."""
     if not url or not isinstance(url, str):
         return url
     proxy_via_skill = os.environ.get("IMAGE_PROXY_VIA_SKILL", "false").lower() in (
@@ -87,17 +111,22 @@ def rewrite_apl_image_url(url):
         "yes",
         "on",
     )
-    skill_host_raw = (
-        os.environ.get("SKILL_HOSTNAME", "").strip().strip("\"' ").rstrip("/")
-    )
-    if proxy_via_skill and skill_host_raw:
-        if skill_host_raw.startswith("https://"):
-            skill_base = skill_host_raw
-        else:
-            skill_base = "https://" + skill_host_raw.removeprefix("http://")
-        match = _IMAGEPROXY_URL_RE.match(url)
-        if match:
-            return quote(f"{skill_base}{match.group(1)}", safe=":/%?=&")
+    match = _IMAGEPROXY_URL_RE.match(url) if proxy_via_skill else None
+    if not match:
+        return url
+    skill_base = _image_proxy_base()
+    if not skill_base:
+        return url
+    return quote(f"{skill_base}{match.group(1)}", safe=":/%?=&")
+
+
+def rewrite_apl_image_url(url):
+    """Rewrite MA imageproxy URLs to the skill proxy (when enabled) or MA_HOSTNAME."""
+    if not url or not isinstance(url, str):
+        return url
+    proxied = _proxy_image_url(url)
+    if proxied != url:
+        return proxied
     try:
         ma_host = get_ma_hostname(raise_on_http_scheme=False)
     except ValueError:
@@ -105,6 +134,19 @@ def rewrite_apl_image_url(url):
     if ma_host:
         return replace_ip_in_url(url, ma_host)
     return quote(url, safe=":/%?=&")
+
+
+def proxy_apl_metadata(metadata):
+    """Return a copy of playback metadata with skill-proxied MA artwork URLs.
+
+    Provider-hosted artwork is deliberately left untouched so the MA hostname
+    rewrite does not hijack URLs that were never served by MA's imageproxy.
+    """
+    rewritten = dict(metadata or {})
+    for key in ("coverImageSource", "backgroundImageSource"):
+        if rewritten.get(key):
+            rewritten[key] = _proxy_image_url(rewritten[key])
+    return rewritten
 
 
 def replace_ip_in_url(url, hostname):
@@ -371,31 +413,32 @@ def update_apl_metadata(response_builder):
     if not apl_enabled():
         return
     try:
-        cover_image = data.get_info().get("coverImageSource", "")
-        background_image = data.get_info().get("backgroundImageSource", "")
+        info = proxy_apl_metadata(data.get_info())
+        cover_image = info.get("coverImageSource", "")
+        background_image = info.get("backgroundImageSource", "")
 
         # Build SetValue commands to update individual components
         commands = []
 
         # Update primary text (song title)
-        if data.get_info().get("primaryText"):
+        if info.get("primaryText"):
             commands.append(
                 {
                     "type": "SetValue",
                     "componentId": "Audio_PrimaryText",
                     "property": "text",
-                    "value": data.get_info()["primaryText"],
+                    "value": info["primaryText"],
                 }
             )
 
         # Update secondary text (artist/album)
-        if data.get_info().get("secondaryText"):
+        if info.get("secondaryText"):
             commands.append(
                 {
                     "type": "SetValue",
                     "componentId": "Audio_SecondaryText",
                     "property": "text",
-                    "value": data.get_info()["secondaryText"],
+                    "value": info["secondaryText"],
                 }
             )
 
