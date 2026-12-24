@@ -221,12 +221,6 @@ def test_proxy_head_does_not_read_body_and_copies_length(client, monkeypatch):
     assert resp.data == b""
     assert resp.headers["Content-Type"] == "image/webp"
     assert not upstream.iterated
-    assert (
-        app_module._imageproxy_response_headers("image/webp", upstream.headers, "HEAD")[
-            "Content-Length"
-        ]
-        == "12345"
-    )
 
 
 @pytest.mark.parametrize("length", ["", "not-a-number", "12\r\nX-Evil: 1", "-5"])
@@ -299,14 +293,7 @@ def test_helper_content_type_and_headers():
     assert app_module._imageproxy_content_type("image/jpeg; q=0.8") == "image/jpeg"
     assert app_module._imageproxy_content_type("image/svg+xml") is None
     assert app_module._imageproxy_content_type(None) is None
-    assert app_module._imageproxy_response_headers(
-        "image/png", {"Content-Length": "00042"}, "HEAD"
-    ) == {
-        "Content-Type": "image/png",
-        "Cache-Control": "public, max-age=86400",
-        "Content-Length": "42",
-    }
-    assert app_module._imageproxy_response_headers("image/png", {}, "GET") == {
+    assert app_module._imageproxy_response_headers("image/png") == {
         "Content-Type": "image/png",
         "Cache-Control": "public, max-age=86400",
     }

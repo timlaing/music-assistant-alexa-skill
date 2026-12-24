@@ -224,17 +224,12 @@ def _imageproxy_read_body(upstream, upstream_url):
     return b"".join(chunks)
 
 
-def _imageproxy_response_headers(content_type, upstream_headers, method):
+def _imageproxy_response_headers(content_type):
     """Build safe response headers using the allowlisted MIME type."""
-    headers = {
+    return {
         "Content-Type": content_type,
         "Cache-Control": "public, max-age=86400",
     }
-    if method == "HEAD":
-        length = upstream_headers.get("Content-Length", "").strip()
-        if length.isascii() and length.isdigit():
-            headers["Content-Length"] = str(int(length))
-    return headers
 
 
 def _imageproxy_upstream_response(upstream, upstream_url):
@@ -263,9 +258,7 @@ def _imageproxy_upstream_response(upstream, upstream_url):
         body = _imageproxy_read_body(upstream, upstream_url)
         if body is None:
             return Response("Artwork too large", status=502)
-    headers = _imageproxy_response_headers(
-        content_type, upstream.headers, request.method
-    )
+    headers = _imageproxy_response_headers(content_type)
     return Response(body, status=200, headers=headers)
 
 
