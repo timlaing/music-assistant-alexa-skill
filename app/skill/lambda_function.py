@@ -333,7 +333,7 @@ class HelpIntentHandler(AbstractRequestHandler):
         logger.info("In HelpIntentHandler")
         _ = handler_input.attributes_manager.request_attributes["_"]
         handler_input.response_builder.speak(
-            _(data.HELP_MSG).format(util.audio_data())
+            _(data.HELP_MSG).format("Music Assistant")
         ).set_should_end_session(False)
         return handler_input.response_builder.response
 
@@ -1036,7 +1036,7 @@ class CatchAllExceptionHandler(AbstractExceptionHandler):
         logger.error(exception, exc_info=True)
         _ = handler_input.attributes_manager.request_attributes["_"]
         handler_input.response_builder.speak(_(data.UNHANDLED_MSG)).ask(
-            _(data.HELP_MSG).format(util.audio_data())
+            _(data.HELP_MSG).format("Music Assistant")
         )
 
         return handler_input.response_builder.response

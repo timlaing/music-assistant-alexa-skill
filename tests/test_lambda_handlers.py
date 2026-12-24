@@ -558,13 +558,16 @@ def test_apl_user_event_with_unrelated_arguments_is_not_claimed():
 def test_unhandled_handler_error_hits_catch_all(monkeypatch):
     calls = {"n": 0}
 
-    def flaky_audio_data():
+    def flaky_translator(message):
         calls["n"] += 1
         if calls["n"] == 1:
             raise RuntimeError("boom")
-        return {}
+        return message
 
-    monkeypatch.setattr(util, "audio_data", flaky_audio_data)
+    def flaky_keep_empty(translator):
+        return flaky_translator
+
+    monkeypatch.setattr(handlers, "_keep_empty_untranslated", flaky_keep_empty)
     response = invoke(event("IntentRequest", intent="AMAZON.HelpIntent"))
     # CatchAllExceptionHandler speaks UNHANDLED_MSG and reprompts with HELP_MSG.
     assert "could not understand" in _speech(response)
