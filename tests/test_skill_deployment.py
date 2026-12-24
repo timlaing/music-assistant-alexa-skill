@@ -177,6 +177,7 @@ def deployment(monkeypatch, tmp_path):
     monkeypatch.setenv("SKILL_HOSTNAME", BASE_URL + "/ma-alexa-skill/")
     monkeypatch.setenv("LOCALE", "en-GB")
     monkeypatch.setenv("SKILL_CERTIFICATE_TYPE", "Trusted")
+    monkeypatch.setenv("SKILL_DEPLOYMENT_PATH", str(tmp_path / "state.json"))
     fake = Amazon()
     manager = DeploymentManager(tmp_path / "state.json", fake)
     manager.update(
@@ -879,6 +880,107 @@ def test_package_at_root_and_bundled_invocation(deployment):
     prepared, _, invocation = configure_package(files, "skill.json", settings(), False)
     assert "interactionModels/custom/en-GB.json" in prepared
     assert invocation == "music assistant"
+
+
+def test_configure_existing_package_updates_examples_only_on_rename(deployment):
+    """The existing-package path rewrites the selected locale's examples on rename."""
+    files = {"skill.json": (APP_DIR / "skill.json").read_bytes()}
+    files["interactionModels/custom/en-GB.json"] = (
+        APP_DIR / "models/en-GB.json"
+    ).read_bytes()
+    original_examples = json.loads(files["skill.json"])["manifest"][
+        "publishingInformation"
+    ]["locales"]["en-GB"]["examplePhrases"]
+    config = dict(settings(), invocation_name="music assistant")
+    prepared, _, invocation = configure_package(files, "skill.json", config, True)
+    assert invocation == "music assistant"
+    locale = json.loads(prepared["skill.json"])["manifest"]["publishingInformation"][
+        "locales"
+    ]["en-GB"]
+    assert locale["examplePhrases"] == original_examples
+    assert "name" in locale
+
+    renamed, _, invocation = configure_package(
+        files, "skill.json", dict(config, invocation_name="my radio"), True
+    )
+    locales = json.loads(renamed["skill.json"])["manifest"]["publishingInformation"][
+        "locales"
+    ]
+    assert invocation == "my radio"
+    assert locales["en-GB"]["examplePhrases"] == [
+        "Alexa, open my radio",
+        "Alexa, ask my radio to play",
+        "Alexa, play my radio",
+    ]
+    assert locales["en-US"]["examplePhrases"] == original_examples
+
+
+def test_rename_updates_existing_deployment_examples_and_live_invocation(
+    deployment, monkeypatch
+):
+    """A redeployed rename updates published examples and reports the live name."""
+    manager, amazon = deployment
+    monkeypatch.setenv("INVOCATION_NAME", "my radio")
+    deploy(manager)
+    assert manager.state["phase"] == "complete"
+    assert manager.state["live_invocation"] == "my radio"
+    locales = json.loads(amazon.files["skill-package/skill.json"])["manifest"][
+        "publishingInformation"
+    ]["locales"]
+    assert locales["en-GB"]["examplePhrases"] == [
+        "Alexa, open my radio",
+        "Alexa, ask my radio to play",
+        "Alexa, play my radio",
+    ]
+    assert locales["en-GB"]["name"] == "My personal radio"
+    assert locales["en-US"]["examplePhrases"] == [
+        "Alexa, open My Radio",
+        "Alexa, play My Radio",
+        "Alexa, ask My Radio to play",
+    ]
+    from app import app
+
+    assert (
+        app.test_client().get("/alexa/intents", headers=AUTH).json["invocationName"]
+        == "my radio"
+    )
+
+
+def test_saved_rename_reaches_intents_only_after_verified_deploy(
+    deployment, monkeypatch
+):
+    manager, _amazon = deployment
+    deploy(manager)
+    from app import app
+
+    client = app.test_client()
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"]
+        == "music assistant"
+    )
+    monkeypatch.setenv("INVOCATION_NAME", "my radio")
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"]
+        == "music assistant"
+    )
+    verified_finish = manager.finish
+
+    def failed_finish():
+        raise DeploymentError("import failed")
+
+    monkeypatch.setattr(manager, "finish", failed_finish)
+    manager.prepare("vendor", SKILL, False)
+    with pytest.raises(DeploymentError, match="import failed"):
+        manager.deploy(manager.state["review"]["id"])
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"]
+        == "ask music assistant to"
+    )
+    monkeypatch.setattr(manager, "finish", verified_finish)
+    manager.finish()
+    assert (
+        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "my radio"
+    )
 
 
 def test_corrupt_uploaded_model_cannot_report_success(deployment):

@@ -452,7 +452,15 @@ def _package_invocation(files, locale):
     return None
 
 
-def _configure_publishing(pub, locale, invocation_name, existing):
+def _example_phrases(invocation_name):
+    return [
+        f"Alexa, open {invocation_name}",
+        f"Alexa, ask {invocation_name} to play",
+        f"Alexa, play {invocation_name}",
+    ]
+
+
+def _configure_publishing(pub, locale, invocation_name, existing, renamed=False):
     locales = pub.setdefault("locales", {})
     if locale not in locales:
         template = json.loads((APP_DIR / SKILL_JSON_NAME).read_text())["manifest"][
@@ -465,12 +473,8 @@ def _configure_publishing(pub, locale, invocation_name, existing):
     if not existing:
         pub["locales"] = {locale: locales[locale]}
         locales[locale]["name"] = "Music Assistant"
-        if locale.startswith("en-"):
-            locales[locale]["examplePhrases"] = [
-                f"Alexa, open {invocation_name}",
-                f"Alexa, ask {invocation_name} to play",
-                f"Alexa, play {invocation_name}",
-            ]
+    if locale.startswith("en-") and (renamed or not existing):
+        locales[locale]["examplePhrases"] = _example_phrases(invocation_name)
     for publishing_locale in locales.values():
         publishing_locale["smallIconUri"] = ICON_URLS["small"]
         publishing_locale["largeIconUri"] = ICON_URLS["large"]
@@ -501,8 +505,18 @@ def configure_package(files, manifest_path, config, existing):
     pub = manifest.setdefault("publishingInformation", {})
     locale = config["locale"]
     configured_invocation = (config.get("invocation_name") or "").strip()
+    previous_invocation = _package_invocation(files, locale) if existing else None
+    renamed = bool(
+        existing
+        and previous_invocation
+        and previous_invocation != configured_invocation
+    )
     _configure_publishing(
-        pub, locale, configured_invocation or DEFAULT_INVOCATION_NAME, existing
+        pub,
+        locale,
+        configured_invocation or DEFAULT_INVOCATION_NAME,
+        existing,
+        renamed,
     )
     _configure_custom(manifest, config)
     prefix = str(PurePosixPath(manifest_path).parent)
@@ -1517,6 +1531,26 @@ class DeploymentManager:
             import_unknown=False,
             package_mismatch=None,
         )
+
+
+def deployment_invocation():
+    """Return (verified live invocation, whether a deployment exists).
+
+    Only Amazon's export confirms what Alexa accepts. Deploy clears the saved
+    live name until verification, so a pending or failed rename is never
+    advertised as live to clients reading /alexa/intents.
+    """
+    try:
+        path = os.environ.get("SKILL_DEPLOYMENT_PATH", "/data/skill-deployment.json")
+        state = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    live = state.get("live_invocation")
+    if isinstance(live, str) and live.strip():
+        return live.strip(), True
+    return None, bool(state.get("skill_id"))
 
 
 def manager():

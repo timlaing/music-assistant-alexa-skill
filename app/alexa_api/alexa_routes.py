@@ -8,6 +8,7 @@ import shared_store
 from skill_id_store import get_skill_id
 from app_settings import get_setting
 from flask import jsonify, request
+from skill_deployment import deployment_invocation
 
 logger = logging.getLogger(__name__)
 
@@ -55,8 +56,16 @@ def register_routes(bp):
                 language_model = data.get("interactionModel", {}).get(
                     "languageModel", {}
                 )
+                live_name, deployed = deployment_invocation()
                 configured = (get_setting("INVOCATION_NAME", "") or "").strip()
-                invocation_name = configured or language_model.get("invocationName")
+                if live_name:
+                    invocation_name = live_name
+                elif deployed:
+                    # No verified live name: never advertise a pending or
+                    # failed rename as an invocation Alexa has accepted.
+                    invocation_name = language_model.get("invocationName")
+                else:
+                    invocation_name = configured or language_model.get("invocationName")
                 intent_list = language_model.get("intents", [])
                 intents_with_utterances = [
                     {
