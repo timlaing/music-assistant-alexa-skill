@@ -55,7 +55,8 @@ def register_routes(bp):
                 language_model = data.get("interactionModel", {}).get(
                     "languageModel", {}
                 )
-                invocation_name = language_model.get("invocationName")
+                configured = (get_setting("INVOCATION_NAME", "") or "").strip()
+                invocation_name = configured or language_model.get("invocationName")
                 intent_list = language_model.get("intents", [])
                 intents_with_utterances = [
                     {

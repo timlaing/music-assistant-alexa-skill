@@ -23,6 +23,7 @@ DEFAULTS = {
     "ma_api_url": "",
     "ma_api_token": "",
     "enable_apl": False,
+    "invocation_name": "music assistant",
     "lwa_client_id": "",
     "lwa_client_secret": "",
     "skill_certificate_type": "Trusted",
@@ -178,10 +179,12 @@ class SettingsStore:
         self.values = None
         if self.path.exists():
             self.values = json.loads(self.path.read_text())
-            if isinstance(self.values, dict) and set(self.values) == set(DEFAULTS) - {
-                "skill_certificate_pem"
-            }:
-                self.values["skill_certificate_pem"] = ""
+            if isinstance(self.values, dict):
+                for key in DEFAULTS:
+                    if key not in self.values:
+                        self.values[key] = DEFAULTS[key]
+                if set(self.values) == set(DEFAULTS) - {"skill_certificate_pem"}:
+                    self.values["skill_certificate_pem"] = ""
             if not isinstance(self.values, dict) or set(self.values) != set(DEFAULTS):
                 raise SettingsError(
                     "Saved settings are invalid; restore your settings backup."

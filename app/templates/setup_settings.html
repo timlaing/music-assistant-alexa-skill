@@ -28,6 +28,11 @@
         >Public HTTPS address Amazon calls for this skill. Leave blank to use the public audio URL’s origin followed by /ma-alexa-skill/. Override it when your skill is served from a different public host than your streams — the callback URL on the next step follows whatever is saved here.</small
       ></label
     >
+    <label class="ma-field"
+      >Alexa invocation name<input id="invocation_name" type="text" placeholder="music assistant" /><small
+        >The phrase used to launch this skill (e.g. “Alexa, open …”). Use the same value in Music Assistant.</small
+      ></label
+    >
     <section class="ma-formsection" aria-labelledby="ma-control-heading">
       <h3 id="ma-control-heading">Music Assistant control API</h3>
       <p class="ma-muted ma-small">
@@ -64,6 +69,7 @@
   window.renderSettings = (body) => {
     el("ma_hostname").value = body.values.ma_hostname;
     el("skill_hostname").value = body.values.skill_hostname;
+    el("invocation_name").value = body.values.invocation_name;
     el("api_username").value = body.values.api_username;
     el("ma_api_url").value = body.values.ma_api_url;
     el("skip_url_validation").checked = body.values.skip_url_validation;
@@ -90,6 +96,7 @@
         {
           ma_hostname: el("ma_hostname").value,
           skill_hostname: el("skill_hostname").value,
+          invocation_name: el("invocation_name").value,
           api_username: el("api_username").value,
           api_password: el("api_password").value,
           ma_api_url: el("ma_api_url").value,

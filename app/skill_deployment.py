@@ -128,12 +128,16 @@ def settings():
             pem = validate_certificate(get_setting("SKILL_CERTIFICATE_PEM", ""))
         except SettingsError as exc:
             raise DeploymentError(str(exc)) from exc
+    invocation_name = (get_setting("INVOCATION_NAME", "music assistant") or "").strip()
+    if not invocation_name:
+        invocation_name = "music assistant"
     return {
         "certificate_pem": pem,
         "endpoint": endpoint,
         "locale": locale,
         "certificate": certificate,
         "apl": get_setting("ENABLE_APL", "false").lower() in ("true", "1", "yes", "on"),
+        "invocation_name": invocation_name,
     }
 
 
@@ -459,14 +463,15 @@ def configure_package(files, manifest_path, config, existing):
         # back to the en-US entry so deployment still yields a complete
         # manifest instead of failing on a missing locale.
         locales[locale] = template.get(locale, template["en-US"])
+    invocation_name = (config.get("invocation_name") or "").strip() or "music assistant"
     if not existing:
         pub["locales"] = {locale: locales[locale]}
         locales[locale]["name"] = "Music Assistant"
         if locale.startswith("en-"):
             locales[locale]["examplePhrases"] = [
-                "Alexa, open music assistant",
-                "Alexa, ask music assistant to play",
-                "Alexa, play music assistant",
+                f"Alexa, open {invocation_name}",
+                f"Alexa, ask {invocation_name} to play",
+                f"Alexa, play {invocation_name}",
             ]
     for publishing_locale in locales.values():
         publishing_locale["smallIconUri"] = ICON_URLS["small"]
@@ -491,6 +496,12 @@ def configure_package(files, manifest_path, config, existing):
     prefix = "" if prefix == "." else prefix + "/"
     model_path = f"{prefix}interactionModels/custom/{locale}.json"
     model = _configured_model(locale)
+    # The configured invocation name overrides the bundled default so the
+    # deployed skill and Music Assistant agree on the launch phrase.
+    language = model["interactionModel"]["languageModel"]
+    configured_invocation = (config.get("invocation_name") or "").strip()
+    if configured_invocation:
+        language["invocationName"] = configured_invocation
     # The bundled model intentionally replaces this locale's intents/slots.
     files[model_path] = json.dumps(model).encode()
     files[manifest_path] = json.dumps({"manifest": manifest}).encode()
