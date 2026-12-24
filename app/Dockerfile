@@ -13,8 +13,9 @@ RUN \
 # Copy root filesystem
 COPY rootfs /
 # The consolidated add-on API lives in this repository alongside the add-on
-# metadata, so the add-on build context itself is the Python source tree.
-COPY . /app/src
+# metadata; copy only the runtime source files, not build metadata or secrets.
+COPY *.py requirements.lock.txt skill.json /app/src/
+COPY alexa_api endpoints locales models music_assistant_api skill templates translations /app/src/
 
 RUN apk add --update --no-cache \
     py3-pip \
@@ -24,7 +25,7 @@ RUN apk add --update --no-cache \
 WORKDIR /app
 RUN python3 -m venv venv && \
     . venv/bin/activate && \
-    pip install --upgrade --only-binary :all: pip==26.2.1 gunicorn==26.2.0 && \
+    pip install --upgrade --only-binary :all: gunicorn==26.2.0 pip==26.2.1 && \
     pip install --require-hashes --only-binary :all: -r src/requirements.lock.txt
 
 HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 CMD [ "curl", "-f", "http://localhost:5000/status" ]
