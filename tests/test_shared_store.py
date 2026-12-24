@@ -69,7 +69,7 @@ def test_stream_key(url, expected):
     assert shared_store.stream_key(url) == expected
 
 
-def test_request_scoped_store_and_overrides():
+def test_request_scoped_store_and_overrides(monkeypatch):
     shared_store.set_ma({"streamUrl": "https://x/global.mp3", "playerId": "p1"})
     shared_store.set_ma({"streamUrl": "https://x/other.mp3", "playerId": "p2"})
     assert shared_store.request_player() is None
@@ -81,13 +81,15 @@ def test_request_scoped_store_and_overrides():
     assert shared_store._store["streamUrl"] == "https://x/global.mp3"
     assert shared_store._by_player is shared_store._player_snapshots
 
-    shared_store._store = {"streamUrl": "https://x/scoped.mp3"}
+    monkeypatch.setattr(shared_store, "_store", {"streamUrl": "https://x/scoped.mp3"})
     assert shared_store.get_player_snapshot("p1")["streamUrl"] == "https://x/scoped.mp3"
 
     shared_store.set_request_player(None)
-    shared_store._store = {"streamUrl": "https://x/new-global.mp3"}
+    monkeypatch.setattr(
+        shared_store, "_store", {"streamUrl": "https://x/new-global.mp3"}
+    )
     assert shared_store.get_ma()["streamUrl"] == "https://x/new-global.mp3"
-    shared_store._by_player = {}
+    monkeypatch.setattr(shared_store, "_by_player", {})
     assert "p2" in shared_store._by_player
 
 
