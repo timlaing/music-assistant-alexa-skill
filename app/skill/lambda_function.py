@@ -283,16 +283,15 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
         # stale URL fails with no way to recover.
         validate = True
         if not util.skip_url_validation():
-            if util.validate_stream_url(url):
+            reachable = util.validate_stream_url(url)
+            if reachable is True:
                 # Already proven reachable - don't HEAD it again in play().
                 validate = False
             else:
-                logger.info(
-                    "Stored stream URL failed validation; refreshing via MA resume"
-                )
+                logger.info("Stored stream URL reachability could not be confirmed")
                 device_id = _device_id_from(handler_input)
                 player_id = device_mapping.get_player_for_device(device_id)
-                if not player_id:
+                if not player_id and reachable is False:
                     logger.warning(
                         "No MA player mapped for device_id=%s; cannot refresh stale URL",
                         _sanitize_log_value(device_id),
@@ -302,13 +301,14 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
                     ).set_should_end_session(True)
                     return handler_input.response_builder.response
 
-                refreshed = _refresh_stream_url(device_id, player_id)
+                refreshed = (
+                    _refresh_stream_url(device_id, player_id) if player_id else None
+                )
                 if refreshed:
                     url = refreshed
                     validate = False
-                # On refresh failure fall through with the stored URL and
-                # validate=True: play()'s validation speaks the usual
-                # reachability error instead of silently serving a 404 URL.
+                # Keep the stored URL if refresh is unavailable. play()
+                # reports a reachability error if its probe fails.
 
         _supersede_pending_playback(handler_input)
         return util.play(

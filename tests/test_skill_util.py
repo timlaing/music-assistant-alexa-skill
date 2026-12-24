@@ -202,7 +202,7 @@ def test_validate_stream_url_skips_probe_without_configured_host(monkeypatch):
         raise AssertionError("probe must be skipped without a configured host")
 
     monkeypatch.setattr(util.requests, "head", unexpected_head)
-    assert util.validate_stream_url("https://streams.example.com/song.mp3") is True
+    assert util.validate_stream_url("https://streams.example.com/song.mp3") is None
 
 
 def test_validate_stream_url_rejects_other_hosts_and_schemes(monkeypatch):
@@ -231,7 +231,7 @@ def test_validate_stream_url_does_not_follow_redirects(monkeypatch, head_status)
 
     monkeypatch.setattr(util.requests, "head", request("HEAD", head_status))
     monkeypatch.setattr(util.requests, "get", request("GET", 302))
-    assert util.validate_stream_url("https://streams.example.com/song.mp3") is True
+    assert util.validate_stream_url("https://streams.example.com/song.mp3") is None
     assert calls == (["HEAD"] if head_status == 302 else ["HEAD", "GET"])
 
 

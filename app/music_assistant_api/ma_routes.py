@@ -52,7 +52,7 @@ def push_url():
         stream_url = rewrite_url(raw_url, base)
         image_url = pushed_image(payload, raw_url, base)
     except (TypeError, ValueError):
-        logger.warning("Rejected MA push payload with invalid URLs", exc_info=True)
+        logger.warning("Rejected MA push payload with invalid URLs")
         return jsonify({"error": "Invalid streamUrl or imageUrl"}), 400
     version = shared_store.set_ma(
         {
