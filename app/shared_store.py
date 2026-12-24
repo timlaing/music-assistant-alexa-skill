@@ -107,6 +107,41 @@ def get_alexa():
         return deepcopy(_alexa)
 
 
+def _previous_snapshot(player):
+    """Return the last stored snapshot for this player, if any."""
+    if not player:
+        return None
+    return _player_snapshots.get(player) or (
+        _ma if _ma and _ma.get("playerId") == player else None
+    )
+
+
+def _stream_timestamps(old, payload, new_stream):
+    """Preserve stream identity timestamps when a push repeats the same stream."""
+    old_stream = old.get("streamUrl")
+    old_first_seen = old.get("streamFirstSeen")
+    old_stream_at = old.get("streamAt")
+    old_stream_title = old.get("streamTitle")
+    from skill import echo_position
+
+    same_url = bool(
+        old_stream
+        and new_stream
+        and echo_position._stream_key(old_stream, include_query=True)
+        == echo_position._stream_key(new_stream, include_query=True)
+        and old_first_seen is not None
+    )
+    stream_first_seen = old_first_seen if same_url else time.time()
+    same_stream = bool(old_stream_at) and stream_key(old_stream) == stream_key(
+        new_stream
+    )
+    return (
+        stream_first_seen,
+        old_stream_at if same_stream else time.time(),
+        old_stream_title if same_stream else payload.get("title"),
+    )
+
+
 def set_ma(payload):
     global _ma, _version
     with _lock:
@@ -115,51 +150,11 @@ def set_ma(payload):
         if not isinstance(player, str) or not player:
             player = None
 
-        old_snapshot = _player_snapshots.get(player) if player else None
-
-        old_stream = None
-        if old_snapshot:
-            old_stream = old_snapshot.get("streamUrl")
-        elif _ma and player and _ma.get("playerId") == player:
-            old_stream = _ma.get("streamUrl")
-
-        old_first_seen = None
-        if old_snapshot:
-            old_first_seen = old_snapshot.get("streamFirstSeen")
-        elif _ma and player and _ma.get("playerId") == player:
-            old_first_seen = _ma.get("streamFirstSeen")
-
-        old_stream_at = None
-        old_stream_title = None
-        if old_snapshot:
-            old_stream_at = old_snapshot.get("streamAt")
-            old_stream_title = old_snapshot.get("streamTitle")
-        elif _ma and player and _ma.get("playerId") == player:
-            old_stream_at = _ma.get("streamAt")
-            old_stream_title = _ma.get("streamTitle")
-
-        new_stream = payload.get("streamUrl")
-        from skill import echo_position
-
-        if (
-            old_stream
-            and new_stream
-            and echo_position._stream_key(old_stream, include_query=True)
-            == echo_position._stream_key(new_stream, include_query=True)
-            and old_first_seen is not None
-        ):
-            stream_first_seen = old_first_seen
-        else:
-            stream_first_seen = time.time()
-
-        same_stream = bool(old_stream_at) and stream_key(old_stream) == stream_key(
-            new_stream
+        stream_first_seen, stream_at, stream_title = _stream_timestamps(
+            _previous_snapshot(player) or {}, payload, payload.get("streamUrl")
         )
-        stream_at = old_stream_at if same_stream else time.time()
-        stream_title = old_stream_title if same_stream else payload.get("title")
 
         _ma = deepcopy(payload)
-
         _ma.update(
             playerId=player,
             version=_version,
@@ -168,7 +163,7 @@ def set_ma(payload):
             streamAt=stream_at,
             streamTitle=stream_title,
         )
-        if player and new_stream:
+        if player and payload.get("streamUrl"):
             _player_snapshots[player] = deepcopy(_ma)
         elif not player:
             _player_snapshots.clear()

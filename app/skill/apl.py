@@ -3,8 +3,12 @@
 import json
 import logging
 import os
+import re
 import sys
+from urllib.parse import quote
+
 from ask_sdk_model.interfaces.alexa.presentation.apl import RenderDocumentDirective
+
 from . import data
 
 # Ensure /app/src is on the Python path so shared_store can be imported
@@ -21,53 +25,35 @@ def _load_apl_template():
         return json.load(f)
 
 
-def add_apl(response_builder, start_paused=False):
-    # type: (ResponseFactory, bool) -> None
-    """Add the RenderDocumentDirective to the response with APL document."""
-    from .util import proxy_apl_metadata
-
-    metadata = proxy_apl_metadata(_get_metadata())
-    if not metadata:
-        logging.warning("No metadata available for APL rendering")
-        return
-
-    cover_image = metadata.get("coverImageSource", "")
-    background_image = metadata.get("backgroundImageSource", "")
-
-    # Encode the audio URL like the AudioPlayer path does (spaces -> %20, flac -> mp3)
-    import re as _re
-    from urllib.parse import quote as _quote
+def _audio_source(metadata):
+    """Encode the audio URL like the AudioPlayer path (spaces -> %20, flac -> mp3)."""
+    from .util import get_ma_hostname, replace_ip_in_url
 
     try:
         hostname = get_ma_hostname(raise_on_http_scheme=False)
     except ValueError:
         hostname = ""
     audio_src = metadata.get("audioSources", "") or ""
-    audio_src = _re.sub(r"(?i)\.flac(?=$|\?)", ".mp3", audio_src)
+    audio_src = re.sub(r"(?i)\.flac(?=$|\?)", ".mp3", audio_src)
     if hostname:
-        audio_src = replace_ip_in_url(audio_src, hostname)
-    else:
-        audio_src = _quote(audio_src, safe=":/%?=&")
+        return replace_ip_in_url(audio_src, hostname)
+    return quote(audio_src, safe=":/%?=&")
 
-    # Load the APL document template
-    apl_document = _load_apl_template()
 
-    # Set the dynamic autoplay value based on start_paused
-    autoplay = not start_paused
+def _find_components(node, wanted, found):
+    """Collect every component of a given type in an APL document subtree."""
+    if isinstance(node, dict):
+        if node.get("type") in wanted:
+            found.append(node)
+        for value in node.values():
+            _find_components(value, wanted, found)
+    elif isinstance(node, list):
+        for value in node:
+            _find_components(value, wanted, found)
+    return found
 
-    # Update autoplay in Video component and AlexaTransportControls.
-    # Found by type, the document layout is patched (buttons container).
-    def _find_components(node, wanted, found):
-        if isinstance(node, dict):
-            if node.get("type") in wanted:
-                found.append(node)
-            for value in node.values():
-                _find_components(value, wanted, found)
-        elif isinstance(node, list):
-            for value in node:
-                _find_components(value, wanted, found)
-        return found
 
+def _set_autoplay(apl_document, autoplay):
     targets = _find_components(
         apl_document.get("layouts", {}), ("Video", "AlexaTransportControls"), []
     )
@@ -76,14 +62,15 @@ def add_apl(response_builder, start_paused=False):
     for component in targets:
         component["autoplay"] = autoplay
 
-    # Update mainTemplate with metadata values
+
+def _update_main_template(apl_document, metadata, audio_src):
     try:
         main_template_item = apl_document["mainTemplate"]["items"][0]
         main_template_item.update(
             {
                 "audioSources": audio_src,
-                "backgroundImageSource": background_image,
-                "coverImageSource": cover_image,
+                "backgroundImageSource": metadata.get("backgroundImageSource", ""),
+                "coverImageSource": metadata.get("coverImageSource", ""),
                 "headerAttributionImage": metadata.get("headerAttributionImage", ""),
                 "headerTitle": metadata.get("headerTitle", ""),
                 "headerSubtitle": metadata.get("headerSubtitle", ""),
@@ -95,6 +82,22 @@ def add_apl(response_builder, start_paused=False):
     except (KeyError, IndexError):
         logging.warning("Could not update mainTemplate in APL document")
 
+
+def add_apl(response_builder, start_paused=False):
+    # type: (ResponseFactory, bool) -> None
+    """Add the RenderDocumentDirective to the response with APL document."""
+    from .util import proxy_apl_metadata
+
+    metadata = proxy_apl_metadata(_get_metadata())
+    if not metadata:
+        logging.warning("No metadata available for APL rendering")
+        return
+
+    audio_src = _audio_source(metadata)
+    apl_document = _load_apl_template()
+    _set_autoplay(apl_document, not start_paused)
+    _update_main_template(apl_document, metadata, audio_src)
+
     response_builder.add_directive(
         RenderDocumentDirective(
             token="playbackToken", document=apl_document, datasources={}
@@ -103,10 +106,10 @@ def add_apl(response_builder, start_paused=False):
 
 
 def _get_metadata():
-    """Get metadata from shared_store or data.info.
+    """Get metadata from shared_store or the ``data`` module's info dict.
 
     shared_store is the primary source (set by MA push-url).
-    data.info is the fallback (set by data.get_latest()).
+    The ``data`` module's info dict is the fallback (set by data.get_latest()).
     """
     # Priority 1: shared_store (most reliable, set by MA)
     try:
@@ -152,8 +155,6 @@ def _build_secondary_text(store):
 
 def _voice_next_url(audio_src):
     """Dummy second source of the Video (see the "VoiceNext" event)."""
-    import os
-
     host = (os.environ.get("SKILL_HOSTNAME") or "").strip().rstrip("/")
     if host:
         if not host.startswith("http"):
