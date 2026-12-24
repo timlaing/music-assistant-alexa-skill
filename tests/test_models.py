@@ -105,13 +105,14 @@ def test_english_locales_have_no_ambiguous_samples():
                 seen[sample] = intent["name"]
 
 
-def test_es_mx_offers_the_english_fallback_tail():
-    # MA has no es-MX key and falls back to the English command (upstream
-    # table gap; V12 reports it as a warning) — the Spanish model still has
-    # to accept the English tail MA actually sends.
-    samples = _play_audio_samples("es-MX")
-    assert "play audio" in samples
-    assert "reproduzca audio" in samples  # ready if MA adds an es-MX key
+def test_american_spanish_locales_offer_the_english_fallback_tail():
+    # MA has no es-MX or es-US key and falls back to the English command
+    # (upstream table gap; V12 reports it as a warning) — the Spanish models
+    # still have to accept the English tail MA actually sends.
+    for locale in ("es-MX", "es-US"):
+        samples = _play_audio_samples(locale)
+        assert "play audio" in samples, locale
+        assert "reproduzca audio" in samples, locale  # ready if MA adds the key
 
 
 def test_built_in_prefixes_address_the_invocation():
