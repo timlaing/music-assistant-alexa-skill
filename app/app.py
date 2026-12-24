@@ -23,6 +23,7 @@ from ingress import IngressMiddleware, ui_path
 from ingress import enabled as ingress_enabled
 from setup_helpers import ask_home_from_credentials_dir
 from signal_helpers import register_signal_handlers
+from skill_id_store import get_skill_id
 from skill.lambda_function import (
     sb,  # sb is the SkillBuilder from skill/lambda_function.py
 )
@@ -75,6 +76,11 @@ try:
         app.logger.info("Using ASK credentials under HOME=%s", ask_home)
 except Exception:
     pass
+sb.skill_id = get_skill_id() or None
+if not sb.skill_id:
+    app.logger.warning(
+        "No skill ID yet (SKILL_ID unset, setup not run): accepting signed requests for any skill"
+    )
 app.config["ALEXA_SKILL"] = sb.create()  # the simulator invokes it in-app
 skill_adapter = SkillAdapter(
     skill=app.config["ALEXA_SKILL"],
