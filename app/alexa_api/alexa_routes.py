@@ -113,4 +113,35 @@ def register_routes(bp):
         player = request.args.get("player_id", "").strip()
         if not player:
             return jsonify({"error": "player_id is required"}), 400
+
+        report = shared_store.get_report(player)
+        if report is not None:
+            shared_store.set_request_player(player)
+            activity = report.get("activity")
+            if activity == "PLAYING" and not shared_store.page_live(player):
+                activity = "STOPPED"
+            latest = None
+            try:
+                store = shared_store._store
+                if isinstance(store, dict):
+                    latest = store.get("streamUrl")
+            except Exception:
+                latest = None
+            current = bool(latest) and shared_store.stream_key(
+                report.get("streamUrl")
+            ) == shared_store.stream_key(latest)
+            import time as _time
+
+            return jsonify(
+                {
+                    "activity": activity,
+                    "offsetMs": report.get("offsetMs"),
+                    "current": current,
+                    "observedAt": report.get("observedAt"),
+                    "ageSeconds": max(
+                        0.0,
+                        _time.time() - float(report.get("observedAt", _time.time())),
+                    ),
+                }
+            )
         return jsonify(echo_position.report(player))

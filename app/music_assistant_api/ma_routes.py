@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 def register_routes(bp):
     bp.add_url_rule("/push-url", "push_url", push_url, methods=["POST"])
     bp.add_url_rule("/latest-url", "latest_url", latest_url, methods=["GET"])
+    bp.add_url_rule("/control", "control", control, methods=["POST"])
 
 
 def stream_error(payload):
@@ -54,6 +55,9 @@ def push_url():
     except (TypeError, ValueError):
         logger.warning("Rejected MA push payload with invalid URLs")
         return jsonify({"error": "Invalid streamUrl or imageUrl"}), 400
+    player_id = (
+        payload.get("playerId") if isinstance(payload.get("playerId"), str) else None
+    )
     version = shared_store.set_ma(
         {
             "streamUrl": stream_url,
@@ -66,12 +70,37 @@ def push_url():
             # url_root) excludes the /ma mount prefix. Redacted to a
             # host placeholder in the diagnostics bundle.
             "push_base": request.host_url.rstrip("/"),
-            "playerId": payload.get("playerId")
-            if isinstance(payload.get("playerId"), str)
-            else None,
+            "playerId": player_id,
+            "canSkipSpeech": bool(payload.get("canSkipSpeech")),
         }
     )
-    return jsonify({"status": "ok", "version": version})
+    answer = {"status": "ok", "version": version}
+    if player_id is not None:
+        live = bool(payload.get("canSkipSpeech")) and shared_store.page_live(player_id)
+        if live and shared_store.stream_key(stream_url) != shared_store.stream_key(
+            shared_store._rendered_stream.get(player_id)
+        ):
+            shared_store.add_pending(player_id, "stream")
+        answer["pageLive"] = live
+    return jsonify(answer)
+
+
+def control():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        payload = {}
+    player_id = payload.get("playerId")
+    if isinstance(player_id, str):
+        player_id = player_id.strip() or None
+    else:
+        player_id = None
+    command = payload.get("command")
+    if command not in ("pause", "resume"):
+        return jsonify({"error": "Unsupported command", "pageLive": False}), 400
+    live = bool(payload.get("canSkipSpeech")) and shared_store.page_live(player_id)
+    if live:
+        shared_store.add_pending(player_id, command)
+    return jsonify({"pageLive": live})
 
 
 def latest_url():

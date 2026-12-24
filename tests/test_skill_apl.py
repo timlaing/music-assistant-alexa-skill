@@ -41,9 +41,9 @@ def test_add_apl_injects_metadata_into_document():
     assert item["coverImageSource"] == "https://cdn.example.com/cover.jpg"
     assert item["backgroundImageSource"] == "https://cdn.example.com/cover.jpg"
     # Autoplay defaults to true.
-    video = directive.document["layouts"]["AudioPlayer"]["item"][0]["items"][2][
+    video = directive.document["layouts"]["AudioPlayer"]["item"][0]["items"][3][
         "items"
-    ][1]["items"][0]
+    ][2]["items"][0]
     assert video["autoplay"] is True
 
 
@@ -72,13 +72,13 @@ def test_add_apl_start_paused_disables_autoplay():
     builder = ResponseFactory()
     apl.add_apl(builder, start_paused=True)
     directive = _directive(builder)
-    video = directive.document["layouts"]["AudioPlayer"]["item"][0]["items"][2][
+    video = directive.document["layouts"]["AudioPlayer"]["item"][0]["items"][3][
         "items"
-    ][1]["items"][0]
+    ][2]["items"][0]
     assert video["autoplay"] is False
-    transport = directive.document["layouts"]["AudioPlayer"]["item"][0]["items"][2][
+    transport = directive.document["layouts"]["AudioPlayer"]["item"][0]["items"][3][
         "items"
-    ][1]["items"][1]["items"][0]["item"][1]
+    ][2]["items"][1]["items"][0]["item"][1]["items"][1]["item"]
     assert transport["autoplay"] is False
 
 
