@@ -1,6 +1,8 @@
 import json
+import os
 import stat
 import threading
+from pathlib import Path
 
 import pytest
 from app_settings import SettingsError, SettingsStore, get_setting, initialize, store
@@ -402,3 +404,50 @@ def test_existing_beta_settings_load_with_empty_certificate_file(tmp_path):
     instance = SettingsStore(path)
     assert instance.snapshot()["skill_certificate_pem"] == ""
     assert instance.snapshot()["api_password"] == "preserved-password"
+
+
+def test_legacy_migration_trims_only_username_and_preserves_secrets(
+    tmp_path, monkeypatch
+):
+    legacy = tmp_path / "options.json"
+    legacy.write_text(
+        json.dumps(
+            {
+                "api_username": "  spaced-user  ",
+                "api_password": "  spaced-password  ",
+                "ma_api_token": " spaced-token ",
+                "lwa_client_secret": " spaced-secret ",
+            }
+        )
+    )
+    monkeypatch.setenv("ADDON_OPTIONS_PATH", str(legacy))
+    monkeypatch.setenv("HA_INGRESS_ENABLED", "true")
+    initialize()
+    assert get_env_secret("APP_USERNAME") == "spaced-user"
+    assert get_env_secret("APP_PASSWORD") == "  spaced-password  "
+    assert get_env_secret("MA_API_TOKEN") == " spaced-token "
+    assert get_env_secret("LWA_CLIENT_SECRET") == " spaced-secret "
+    assert SettingsStore(store().path).snapshot()["api_password"] == (
+        "  spaced-password  "
+    )
+
+
+def test_saved_username_with_whitespace_is_normalized_on_load(client, tmp_path):
+    from app_settings import DEFAULTS
+
+    saved = dict(DEFAULTS)
+    saved["api_username"] = "  old-user  "
+    saved["api_password"] = "kept-password"
+    path = Path(os.environ["APP_SETTINGS_PATH"])
+    path.write_text(json.dumps(saved))
+    assert get_env_secret("APP_USERNAME") == "old-user"
+    assert get_setting("APP_USERNAME") == "old-user"
+    assert store().public()["values"]["api_username"] == "old-user"
+    assert (
+        client.get("/alexa/intents", auth=("old-user", "kept-password")).status_code
+        == 200
+    )
+    assert (
+        client.get("/alexa/intents", auth=("  old-user  ", "kept-password")).status_code
+        == 401
+    )

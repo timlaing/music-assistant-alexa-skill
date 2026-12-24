@@ -208,7 +208,7 @@ def _import_legacy_values(values, options):
     for key in DEFAULTS:
         if key in options and options[key] is not None:
             value = options[key]
-            if isinstance(value, str):
+            if key == "api_username" and isinstance(value, str):
                 value = value.strip()
             values[key] = value
 
@@ -220,11 +220,12 @@ class SettingsStore:
 
     def snapshot(self):
         with _LOCK:
-            return (
-                dict(self.values)
-                if self.values is not None
-                else {key: _environment(key) for key in DEFAULTS}
-            )
+            if self.values is None:
+                return {key: _environment(key) for key in DEFAULTS}
+            values = dict(self.values)
+            if isinstance(values["api_username"], str):
+                values["api_username"] = values["api_username"].strip()
+            return values
 
     def write(self, values):
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
