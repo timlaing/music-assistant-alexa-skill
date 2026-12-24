@@ -1,6 +1,5 @@
 # https://developers.home-assistant.io/docs/add-ons/configuration#add-on-dockerfile
-# See the documentation for more information
-# This requires the submodule skill-api to be present
+# See the documentation for more information about add-on Dockerfiles.
 
 ARG BUILD_FROM
 FROM $BUILD_FROM
@@ -13,11 +12,12 @@ RUN \
 
 # Copy root filesystem
 COPY rootfs /
-COPY lambda/py /app/src
-
+# The consolidated add-on API lives in this repository alongside the add-on
+# metadata, so the add-on build context itself is the Python source tree.
+COPY . /app/src
 
 RUN apk add --update --no-cache \
-    python3\
+    python3 \
     py3-pip \
     py3-virtualenv
 
@@ -25,7 +25,6 @@ WORKDIR /app
 RUN python3 -m venv venv && \
     . venv/bin/activate && \
     pip install --upgrade pip gunicorn && \
-    pip install -r src/requirements.txt && \
-    pip install gunicorn
+    pip install --require-hashes --only-binary :all: -r src/requirements.lock.txt
 
 HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 CMD [ "curl", "-f", "http://localhost:5000/status" ]
