@@ -739,7 +739,7 @@ def _provider_status(configs):
                 "last_error": _provider_error(cfg),
             }
         )
-        if getattr(cfg, "domain", None) != "alexa":
+        if getattr(cfg, "domain", None) not in ("alexa", "alexa_devices"):
             continue
         values = getattr(cfg, "values", None) or {}
         alexa.append(

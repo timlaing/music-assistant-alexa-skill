@@ -1137,3 +1137,58 @@ def test_read_channel_state_parses_players_and_setup_keys(monkeypatch):
     assert channel["alexa_players"][1]["state"] == "idle"
     assert channel["alexa_players"][1]["available"] is False
     assert channel["alexa_players"][1]["title"] is None
+
+
+def test_read_alexa_players_accepts_alexa_devices_provider():
+    """Players from the Community Catalog alexa_devices domain are Alexa players."""
+    players = verification._read_alexa_players(
+        [
+            {"player_id": "echo-new", "provider": "alexa_devices", "name": "Echo"},
+            {"player_id": "echo-old", "provider": "alexa", "name": "Old Echo"},
+            {"player_id": "cast-1", "provider": "cast", "name": "Chromecast"},
+        ]
+    )
+    assert [p["player_id"] for p in players] == ["echo-new", "echo-old"]
+
+
+def test_read_channel_state_prefers_enabled_alexa_devices_provider(monkeypatch):
+    """With legacy 'alexa' disabled and 'alexa_devices' loaded, use the new one."""
+    fake_cls = _fake_client(
+        monkeypatch,
+        lambda command: [
+            {
+                "player_id": "echo-new",
+                "provider": "alexa_devices",
+                "name": "Office Echo",
+                "playback_state": "playing",
+                "available": True,
+            },
+            {
+                "player_id": "cast-1",
+                "provider": "cast",
+                "name": "Chromecast",
+                "playback_state": "idle",
+                "available": True,
+            },
+        ],
+        get_provider_configs=[
+            SimpleNamespace(
+                domain="alexa", instance_id="legacy", enabled=False, status="disabled"
+            ),
+            SimpleNamespace(
+                domain="alexa_devices",
+                instance_id="catalog-provider",
+                enabled=True,
+                status="loaded",
+            ),
+        ],
+        get_value={"api_url": "x", "api_password": "z"},
+    )
+    channel = asyncio.run(
+        verification._read_channel_state("http://ma.example.com", "token")
+    )
+    lookup = fake_cls.instances[-1].config.get_provider_config_value
+    assert lookup.await_args.kwargs["instance_id"] == "catalog-provider"
+    assert channel["alexa"]["enabled"] is True
+    assert channel["setup_keys"] == ["api_password", "api_url"]
+    assert [p["player_id"] for p in channel["alexa_players"]] == ["echo-new"]
