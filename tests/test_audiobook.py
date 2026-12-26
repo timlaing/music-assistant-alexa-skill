@@ -274,25 +274,24 @@ def test_audiobook_intent_announces_and_starts_playback():
     thread.return_value.start.assert_called_once()
 
 
-@pytest.mark.parametrize(
-    ("locale", "sample"),
-    [
-        ("de-DE", "spiele das hörspiel {query}"),
-        ("en-AU", "play the audiobook {query}"),
-        ("en-CA", "play the audiobook {query}"),
-        ("en-GB", "play the audiobook {query}"),
-        ("en-IN", "play the audiobook {query}"),
-        ("en-US", "play the audiobook {query}"),
-        ("es-ES", "reproduce el audiolibro {query}"),
-        ("es-MX", "reproduce el audiolibro {query}"),
-        ("fr-CA", "joue le livre audio {query}"),
-        ("fr-FR", "joue le livre audio {query}"),
-        ("it-IT", "riproduci l'audiolibro {query}"),
-        ("nl-NL", "speel het luisterboek {query}"),
-        ("pt-BR", "toque o audiolivro {query}"),
-    ],
-)
-def test_every_locale_declares_audiobook_intent_without_ambiguous_samples(
+SEARCH_QUERY_LOCALES = [
+    ("de-DE", "spiele das hörspiel {query}"),
+    ("en-AU", "play the audiobook {query}"),
+    ("en-CA", "play the audiobook {query}"),
+    ("en-GB", "play the audiobook {query}"),
+    ("en-IN", "play the audiobook {query}"),
+    ("en-US", "play the audiobook {query}"),
+    ("es-ES", "reproduce el audiolibro {query}"),
+    ("es-MX", "reproduce el audiolibro {query}"),
+    ("fr-CA", "joue le livre audio {query}"),
+    ("fr-FR", "joue le livre audio {query}"),
+    ("it-IT", "riproduci l'audiolibro {query}"),
+    ("pt-BR", "toque o audiolivro {query}"),
+]
+
+
+@pytest.mark.parametrize(("locale", "sample"), SEARCH_QUERY_LOCALES)
+def test_supported_locales_declare_audiobook_intent_without_ambiguous_samples(
     locale, sample
 ):
     model = json.loads((MODELS / f"{locale}.json").read_text(encoding="utf-8"))
@@ -311,3 +310,16 @@ def test_every_locale_declares_audiobook_intent_without_ambiguous_samples(
     }
     collisions = set(intent["samples"]).intersection(others)
     assert not collisions, collisions
+
+
+def test_dutch_model_is_excluded_from_search_query_intent():
+    # Amazon's AMAZON.SearchQuery slot type does not support nl-NL; adding the
+    # intent there would prevent the Dutch interaction model from building.
+    model = json.loads((MODELS / "nl-NL.json").read_text(encoding="utf-8"))
+    names = {
+        item["name"] for item in model["interactionModel"]["languageModel"]["intents"]
+    }
+    assert "PlayAudiobookIntent" not in names
+    assert {path.stem for path in MODELS.glob("*.json")} - {
+        locale for locale, _ in SEARCH_QUERY_LOCALES
+    } == {"nl-NL"}
