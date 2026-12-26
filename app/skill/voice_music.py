@@ -131,13 +131,14 @@ def artist_matches(item, requested):
     )
 
 
-def select_audiobook(candidates, query):
+def select_audiobook(candidates, query, *, aliases=()):
     """Pick one audiobook by exact title or series/episode, never by fuzzy guess."""
     requested = normalized(query)
     series, episode, title = audiobook_parts(query)
     qualifier = series + title
-    parsed = [(item, *audiobook_parts(item.name)) for item in candidates]
-    tiers = [[item for item in candidates if normalized(item.name) == requested]]
+    names = [(item, item.name) for item in candidates] + list(aliases)
+    parsed = [(item, *audiobook_parts(name)) for item, name in names]
+    tiers = [[item for item, name in names if normalized(name) == requested]]
     if qualifier:
         eligible = [
             (item, item_series, item_title)
@@ -158,9 +159,14 @@ def select_audiobook(candidates, query):
             tiers.append(
                 [item for item, item_series, _ in eligible if qualifier == item_series]
             )
-    for matches in tiers:
+    elif episode is not None:
+        tiers.append(
+            [item for item, _, item_episode, _ in parsed if episode == item_episode]
+        )
+    for tier in tiers:
+        matches = {id(item): item for item in tier}
         if len(matches) == 1:
-            return matches[0]
+            return next(iter(matches.values()))
         if len(matches) > 1:
             raise ValueError(
                 "I found more than one audiobook for that title. Please be more specific."
@@ -175,24 +181,38 @@ async def find_audiobook(client, query):
     catalogue = await client.music.search(
         query, media_types=[MediaType.AUDIOBOOK], limit=25, library_only=False
     )
-    candidates = []
-    seen_uris = set()
-    seen_mappings = set()
-    for item in [*library, *catalogue.audiobooks]:
+    groups = []
+    for index, item in enumerate([*library, *catalogue.audiobooks]):
         if not getattr(item, "available", True):
             continue
-        uri = item.uri
-        mappings = {
+        keys = {
             (mapping.provider_domain, mapping.item_id)
             for mapping in getattr(item, "provider_mappings", ())
         }
-        if (uri and uri in seen_uris) or mappings & seen_mappings:
-            continue
-        if uri:
-            seen_uris.add(uri)
-        seen_mappings.update(mappings)
-        candidates.append(item)
-    return select_audiobook(candidates, query)
+        if item.uri:
+            keys.add(item.uri)
+        names = {item.name}
+        remaining = []
+        preferred = (index, item)
+        for rank, representative, group_keys, group_names in groups:
+            if keys & group_keys:
+                keys.update(group_keys)
+                names.update(group_names)
+                if rank < preferred[0]:
+                    preferred = (rank, representative)
+            else:
+                remaining.append((rank, representative, group_keys, group_names))
+        remaining.append((*preferred, keys, names))
+        groups = remaining
+
+    candidates = [item for _, item, _, _ in groups]
+    aliases = [
+        (item, name)
+        for _, item, _, names in groups
+        for name in names
+        if name != item.name
+    ]
+    return select_audiobook(candidates, query, aliases=aliases)
 
 
 async def find_music(client, query, kind):

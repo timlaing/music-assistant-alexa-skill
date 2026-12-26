@@ -52,6 +52,11 @@ def client_with_books(library=(), catalogue=()):
     [
         ("Papis Pony", ["Folge 11: Papis Pony"], "Folge 11: Papis Pony"),
         (
+            "Folge 11",
+            ["Folge 11: Papis Pony", "Folge 12: Ausritt"],
+            "Folge 11: Papis Pony",
+        ),
+        (
             "Bibi & Tina Folge 11",
             ["Bibi & Tina - Folge 11: Papis Pony", "Bibi & Tina - Folge 12: Ausritt"],
             "Bibi & Tina - Folge 11: Papis Pony",
@@ -88,6 +93,11 @@ def test_episode_aware_exact_and_series_matching(query, names, expected):
     [
         ("Papis Pony", ["Papis Pony - Der Film"], "could not find"),
         ("Folge 11 Pony", ["Folge 11: Der Pony Express"], "could not find"),
+        (
+            "Folge 11",
+            ["Folge 11: Papis Pony", "Folge 11: Der Pony Express"],
+            "more than one",
+        ),
         ("Markt", ["Folge 84: Der Weihnachtsmarkt"], "could not find"),
         (
             "Papis Pony",
@@ -145,21 +155,26 @@ async def test_full_catalogue_search_deduplicates_and_excludes_unavailable(monke
     )
 
 
+@pytest.mark.parametrize(
+    "library_name", ["Folge 11: Papis Pony", "Papis Pony (ungekürzt)"]
+)
 @run_async
-async def test_find_audiobook_serializes_searches_and_merges_provider_identity():
+async def test_find_audiobook_serializes_searches_and_merges_provider_identity(
+    library_name,
+):
     mapping = ProviderMapping(
         item_id="11", provider_domain="deezer", provider_instance="deezer-instance"
     )
     library = Audiobook(
         item_id="42",
         provider="library",
-        name="Folge 11: Papis Pony",
+        name=library_name,
         provider_mappings={mapping},
     )
     catalogue = Audiobook(
         item_id="11",
         provider="deezer",
-        name=library.name,
+        name="Folge 11: Papis Pony",
         provider_mappings={mapping},
     )
     assert library.uri != catalogue.uri
