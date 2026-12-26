@@ -52,6 +52,14 @@ def client_with_books(library=(), catalogue=()):
     [
         ("Papis Pony", ["Folge 11: Papis Pony"], "Folge 11: Papis Pony"),
         (
+            "La vuelta",
+            ["Saga - Capítulo 11: La vuelta"],
+            "Saga - Capítulo 11: La vuelta",
+        ),
+        ("Le retour", ["Épisode 11: Le retour"], "Épisode 11: Le retour"),
+        ("Il ritorno", ["Capitolo 11: Il ritorno"], "Capitolo 11: Il ritorno"),
+        ("A volta", ["Episódio 11: A volta"], "Episódio 11: A volta"),
+        (
             "Folge 11",
             ["Folge 11: Papis Pony", "Folge 12: Ausritt"],
             "Folge 11: Papis Pony",
@@ -105,6 +113,11 @@ def test_episode_aware_exact_and_series_matching(query, names, expected):
             "more than one",
         ),
         ("Not in catalogue", ["Folge 11: Papis Pony"], "could not find"),
+        (
+            "La vuelta",
+            ["Capítulo 11: La vuelta", "Capítulo 12: La vuelta"],
+            "more than one",
+        ),
     ],
 )
 def test_unrelated_and_ambiguous_results_are_rejected(query, names, message):
@@ -195,6 +208,40 @@ async def test_find_audiobook_serializes_searches_and_merges_provider_identity(
     client.music.search.side_effect = search_catalogue
 
     assert await v.find_audiobook(client, "Papis Pony") is library
+
+
+@run_async
+async def test_audiobook_catalogue_deadline_preserves_exact_library_match():
+    chosen = book("The Example")
+    client = client_with_books(library=[chosen])
+
+    async def stalled_search(*args, **kwargs):
+        await asyncio.Future()
+
+    client.music.search.side_effect = stalled_search
+    assert await asyncio.wait_for(v.find_audiobook(client, "The Example"), 3) is chosen
+
+
+@pytest.mark.parametrize(
+    "library",
+    [
+        [book("Unrelated")],
+        [book("The Example", available=False)],
+        [
+            book("The Example", uri="library://audiobook/1"),
+            book("The Example", uri="library://audiobook/2"),
+        ],
+    ],
+)
+@run_async
+async def test_audiobook_catalogue_timeout_requires_unique_available_exact_match(
+    library,
+):
+    client = client_with_books(library=library)
+    client.music.search.side_effect = TimeoutError
+
+    with pytest.raises(TimeoutError):
+        await v.find_audiobook(client, "The Example")
 
 
 @run_async

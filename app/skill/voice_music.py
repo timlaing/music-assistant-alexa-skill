@@ -74,7 +74,11 @@ def base_title(name):
     return name[:bracket].rstrip() if bracket != -1 else name
 
 
-_EPISODE_LABEL = re.compile(r"\b(?:folge|episode|teil|chapter)\s*(\d+)\b", re.I)
+_EPISODE_LABEL = re.compile(
+    r"\b(?:folge|teil|chapter|[eé]pisode|epis[oó]dio|cap[ií]tulo|capitolo|puntata)"
+    r"\s*(\d+)\b",
+    re.I,
+)
 
 
 def audiobook_parts(name):
@@ -178,11 +182,31 @@ async def find_audiobook(client, query):
     """Search the full catalogue plus the library, deduplicating shared items."""
     # Without a background listener, the client reads each reply directly.
     library = await client.music.get_library_audiobooks(search=query, limit=25)
-    catalogue = await client.music.search(
-        query, media_types=[MediaType.AUDIOBOOK], limit=25, library_only=False
-    )
+    requested = normalized(query)
+    exact_library = [
+        item
+        for item in library
+        if getattr(item, "available", True) and normalized(item.name) == requested
+    ]
+    # Reserve time inside Alexa's response deadline when a fallback is available.
+    try:
+        async with asyncio.timeout(2 if exact_library else None):
+            catalogue = await client.music.search(
+                query, media_types=[MediaType.AUDIOBOOK], limit=25, library_only=False
+            )
+    except TimeoutError:
+        candidates, _ = group_audiobooks(exact_library)
+        if len(candidates) == 1:
+            return candidates[0]
+        raise
+    candidates, aliases = group_audiobooks([*library, *catalogue.audiobooks])
+    return select_audiobook(candidates, query, aliases=aliases)
+
+
+def group_audiobooks(items):
+    """Merge provider identities while preserving each group's searchable names."""
     groups = []
-    for index, item in enumerate([*library, *catalogue.audiobooks]):
+    for index, item in enumerate(items):
         if not getattr(item, "available", True):
             continue
         keys = {
@@ -212,7 +236,7 @@ async def find_audiobook(client, query):
         for name in names
         if name != item.name
     ]
-    return select_audiobook(candidates, query, aliases=aliases)
+    return candidates, aliases
 
 
 async def find_music(client, query, kind):
