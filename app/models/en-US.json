@@ -23,6 +23,21 @@
           ]
         },
         {
+          "name": "PlayAudiobookIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "play the audiobook {query}",
+            "play the audio book {query}",
+            "start the audiobook {query}",
+            "play the audiobook"
+          ]
+        },
+        {
           "name": "AMAZON.PauseIntent",
           "samples": []
         },

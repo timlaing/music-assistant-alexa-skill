@@ -190,7 +190,7 @@ Every locale’s voice model uses the invocation name **music assistant** — th
 | Alexa, ask Music Assistant to play the album Hybrid Theory                 | Queue an album in order                                                   |
 | Alexa, ask Music Assistant to play the album One More Light by Linkin Park | Match the album title and artist                                          |
 | Alexa, ask Music Assistant to play my playlist Favorites                   | Play a library playlist                                                   |
-| Alexa, sage music assistant, spiele das Hörspiel Papis Pony (de-DE)        | Find an audiobook or audio drama in the provider catalogue and play it    |
+| Alexa, ask Music Assistant to play the audiobook Papis Pony                | Find an audiobook or audio drama in the provider catalogue and play it    |
 | Alexa, ask Music Assistant to play music                                   | Pick a random recommended song and start a mix from it                    |
 | Alexa, ask Music Assistant to play similar songs                           | Replace the upcoming tracks with a mix based on the current song          |
 | Alexa, ask Music Assistant to play Teardrop by Massive Attack next         | Play a song right after the current one; a running mix continues after it |

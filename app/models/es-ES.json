@@ -42,6 +42,21 @@
           ]
         },
         {
+          "name": "PlayAudiobookIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "reproduce el audiolibro {query}",
+            "pon el audiolibro {query}",
+            "reproduce el libro de audio {query}",
+            "reproduce el audiolibro"
+          ]
+        },
+        {
           "name": "AMAZON.PauseIntent"
         },
         {
