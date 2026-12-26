@@ -25,7 +25,6 @@ fi
 bashio::log.info "Hostname: ${MA_HOSTNAME}"
 bashio::log.info "Port: ${PORT}"
 bashio::log.info "Username: ${API_USERNAME}"
-bashio::log.info "Password: ${API_PASSWORD}"
 bashio::log.info "AWS Region: ${AWS_DEFAULT_REGION}"
 
 export MA_HOSTNAME
