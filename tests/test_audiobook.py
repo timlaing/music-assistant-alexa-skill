@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from music_assistant_models.enums import MediaType, QueueOption
+from music_assistant_models.media_items import Audiobook, ProviderMapping
 from skill import voice_music as v
 from test_radio import handler_input
 
@@ -51,6 +52,16 @@ def client_with_books(library=(), catalogue=()):
     [
         ("Papis Pony", ["Folge 11: Papis Pony"], "Folge 11: Papis Pony"),
         (
+            "Bibi & Tina Folge 11",
+            ["Bibi & Tina - Folge 11: Papis Pony", "Bibi & Tina - Folge 12: Ausritt"],
+            "Bibi & Tina - Folge 11: Papis Pony",
+        ),
+        (
+            "Papis Pony Folge 11",
+            ["Folge 11: Papis Pony", "Papis Pony - Folge 11: Ein neuer Anfang"],
+            "Folge 11: Papis Pony",
+        ),
+        (
             "Folge 11: Papis Pony",
             ["Folge 11: Papis Pony", "Folge 12: Papis Pony"],
             "Folge 11: Papis Pony",
@@ -76,6 +87,8 @@ def test_episode_aware_exact_and_series_matching(query, names, expected):
     ("query", "names", "message"),
     [
         ("Papis Pony", ["Papis Pony - Der Film"], "could not find"),
+        ("Folge 11 Pony", ["Folge 11: Der Pony Express"], "could not find"),
+        ("Markt", ["Folge 84: Der Weihnachtsmarkt"], "could not find"),
         (
             "Papis Pony",
             ["Folge 11: Papis Pony", "Folge 12: Papis Pony"],
@@ -130,6 +143,43 @@ async def test_full_catalogue_search_deduplicates_and_excludes_unavailable(monke
         radio_mode=False,
         shuffle=False,
     )
+
+
+@run_async
+async def test_find_audiobook_serializes_searches_and_merges_provider_identity():
+    mapping = ProviderMapping(
+        item_id="11", provider_domain="deezer", provider_instance="deezer-instance"
+    )
+    library = Audiobook(
+        item_id="42",
+        provider="library",
+        name="Folge 11: Papis Pony",
+        provider_mappings={mapping},
+    )
+    catalogue = Audiobook(
+        item_id="11",
+        provider="deezer",
+        name=library.name,
+        provider_mappings={mapping},
+    )
+    assert library.uri != catalogue.uri
+    client = client_with_books(catalogue=[catalogue])
+    library_completed = False
+
+    async def search_library(**kwargs):
+        nonlocal library_completed
+        await asyncio.sleep(0)
+        library_completed = True
+        return [library]
+
+    async def search_catalogue(*args, **kwargs):
+        assert library_completed
+        return NS(audiobooks=[catalogue])
+
+    client.music.get_library_audiobooks.side_effect = search_library
+    client.music.search.side_effect = search_catalogue
+
+    assert await v.find_audiobook(client, "Papis Pony") is library
 
 
 def test_announce_audiobook_handles_string_authors():
