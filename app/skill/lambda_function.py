@@ -6,6 +6,7 @@ import os
 import re
 import time
 
+import shared_store
 from ask_sdk.standard import StandardSkillBuilder
 from ask_sdk_core.dispatch_components import (
     AbstractExceptionHandler,
@@ -731,35 +732,104 @@ class ExceptionEncounteredHandler(AbstractRequestHandler):
 # This section contains handlers related to APL interface
 
 
-class APLUserEventHandler(AbstractRequestHandler):
-    """Handler for APL UserEvent requests.
+def _report_clock(parts):
+    """Device clock (seconds) in maReport, when close enough to now to trust."""
+    try:
+        stamp = float(parts[3]) / 1000.0
+    except (IndexError, TypeError, ValueError):
+        return None
+    return stamp if abs(time.time() - stamp) < 10 else None
 
-    This handles periodic metadata refresh events sent from the APL document.
-    When the APL display sends a UserEvent with eventType='MetadataRefresh',
-    this handler fetches the latest metadata from Music Assistant and sends
-    an updated APL document to refresh the display.
-    """
+
+def _record_screen_report(player_id, components, stream_url):
+    """Store the screen's position and playing state from its hidden report."""
+    report = components.get("maReport") if isinstance(components, dict) else None
+    if not isinstance(report, str) or "|" not in report:
+        return
+    parts = report.split("|")
+    try:
+        offset_ms = float(parts[0] or 0)
+    except ValueError:
+        return
+    activity = "PLAYING" if parts[1].strip().lower() == "true" else "PAUSED"
+    shared_store.set_report(
+        player_id, activity, offset_ms, stream_url, observed_at=_report_clock(parts)
+    )
+
+
+def _apply_live_actions(handler_input, player_id, actions, store):
+    """Apply MA's pending stream / pause / resume actions to the APL screen."""
+    from ask_sdk_model.interfaces.alexa.presentation.apl import ExecuteCommandsDirective
+
+    rb = handler_input.response_builder
+    stream_changed = "stream" in actions and bool(store.get("streamUrl"))
+    after = actions
+    if stream_changed:
+        url = store["streamUrl"]
+        after = actions[actions.index("stream") + 1 :]
+        data.select_stream(store)
+        util.play(url=url, offset=0, text=None, response_builder=rb, supports_apl=True)
+        shared_store.set_rendered_stream(player_id, url)
+    media = [
+        {
+            "type": "ControlMedia",
+            "componentId": "videoPlayer",
+            "command": "pause" if action == "pause" else "play",
+        }
+        for action in after
+        if action in ("pause", "resume")
+    ]
+    if media:
+        rb.add_directive(
+            ExecuteCommandsDirective(commands=media[-1:], token="playbackToken")
+        )
+    if not stream_changed:
+        util.schedule_apl_refresh(rb)
+    return rb.set_should_end_session(None).response
+
+
+def _handle_live_page(handler_input, player_id):
+    """Record the open screen and its position; apply what MA queued for it."""
+    if not player_id:
+        return None
+    shared_store.mark_page_live(player_id)
+    store = shared_store.get_player_snapshot(player_id) or {}
+    rendered = shared_store.rendered_stream(player_id, store.get("streamUrl"))
+    components = getattr(handler_input.request_envelope.request, "components", None)
+    _record_screen_report(player_id, components, rendered)
+    actions = shared_store.pop_pending(player_id)
+    if not actions:
+        return None
+    return _apply_live_actions(handler_input, player_id, actions, store)
+
+
+class APLUserEventHandler(AbstractRequestHandler):
+    """Handle the metadata refresh and live-page heartbeat from the APL screen."""
 
     def can_handle(self, handler_input):
-        # type: (HandlerInput) -> bool
         if not is_request_type("Alexa.Presentation.APL.UserEvent")(handler_input):
             return False
-
-        # Check if this is a metadata refresh event
-        request = handler_input.request_envelope.request
-        try:
-            arguments = getattr(request, "arguments", [])
-            if arguments and len(arguments) > 0:
-                event_type = arguments[0]
-                return event_type == "MetadataRefresh"
-        except Exception:
-            pass
-        return False
+        arguments = getattr(handler_input.request_envelope.request, "arguments", None)
+        return bool(
+            isinstance(arguments, list)
+            and arguments
+            and arguments[0] == "MetadataRefresh"
+        )
 
     def handle(self, handler_input):
-        # type: (HandlerInput) -> Response
+        player_id = device_mapping.get_player_for_device(_device_id_from(handler_input))
+        return self._handle_refresh(handler_input, player_id)
 
-        # Fetch latest metadata from Music Assistant
+    def _handle_refresh(self, handler_input, player_id):
+        """Refresh metadata and apply any live-page report or MA command."""
+        rb = handler_input.response_builder
+        try:
+            live_response = _handle_live_page(handler_input, player_id)
+            if live_response is not None:
+                return live_response
+        except Exception:
+            logger.warning("Failed to handle live page actions")
+
         changed = False
         try:
             result = data.get_latest(_device_id_from(handler_input))
@@ -771,26 +841,24 @@ class APLUserEventHandler(AbstractRequestHandler):
         except Exception:
             logger.exception("Failed to fetch latest metadata")
 
-        # Check if we have valid metadata
         if not data.get_info().get("audioSources"):
             logger.warning("No audio sources available for metadata refresh")
-        else:
-            # Send updated APL document with new metadata
-            if changed:
-                try:
-                    util.update_apl_metadata(handler_input.response_builder)
-                    logger.info("APL metadata update directive added to response")
-                except Exception:
-                    logger.exception("Failed to update APL metadata")
+        elif changed:
+            try:
+                util.update_apl_metadata(rb)
+                logger.info("APL metadata update directive added to response")
+            except Exception:
+                logger.exception("Failed to update APL metadata")
 
-        # Always schedule the next refresh so polling continues.
         try:
-            util.schedule_apl_refresh(handler_input.response_builder)
+            util.schedule_apl_refresh(rb)
         except Exception:
             logger.exception("Failed to schedule APL refresh")
 
-        # Explicitly keep session open to allow continued UserEvents
-        return handler_input.response_builder.set_should_end_session(False).response
+        # Leave shouldEndSession unset to allow continued UserEvents.
+        # Unset, not False: False opens the mic on every refresh and ducks the
+        # music; the APL page keeps the session alive by itself.
+        return rb.set_should_end_session(None).response
 
 
 # ###################################################################

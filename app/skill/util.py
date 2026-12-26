@@ -479,7 +479,11 @@ def schedule_apl_refresh(response_builder, delay_ms=1000):
     try:
         commands = [
             {"type": "Idle", "delay": int(delay_ms)},
-            {"type": "SendEvent", "arguments": ["MetadataRefresh", "${refreshTick}"]},
+            {
+                "type": "SendEvent",
+                "arguments": ["MetadataRefresh", "${refreshTick}"],
+                "components": ["maReport"],
+            },
         ]
 
         response_builder.add_directive(

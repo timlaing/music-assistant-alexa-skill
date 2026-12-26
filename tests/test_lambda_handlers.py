@@ -290,7 +290,7 @@ def test_apl_user_event_refresh_adds_update_and_schedules_next(monkeypatch):
     monkeypatch.setenv("ENABLE_APL", "true")
     push_stream()
     response = invoke(_user_event())
-    assert response["shouldEndSession"] is False
+    assert "shouldEndSession" not in response
     # SetValue metadata update + scheduled Idle/SendEvent refresh.
     assert _directive_types(response) == [
         "Alexa.Presentation.APL.ExecuteCommands",
@@ -307,7 +307,7 @@ def test_apl_user_event_refresh_adds_update_and_schedules_next(monkeypatch):
 def test_apl_user_event_without_metadata_keeps_session_open(monkeypatch):
     # Empty store: no audioSources -> warning branch, still keeps session open.
     response = invoke(_user_event())
-    assert response["shouldEndSession"] is False
+    assert "shouldEndSession" not in response
     assert not response.get("directives")  # APL disabled -> no refresh scheduled
 
 
@@ -317,7 +317,7 @@ def test_apl_user_event_metadata_fetch_failure_is_swallowed(monkeypatch):
 
     monkeypatch.setattr(data, "get_latest", boom)
     response = invoke(_user_event())
-    assert response["shouldEndSession"] is False
+    assert "shouldEndSession" not in response
 
 
 def test_apl_user_event_with_unrelated_arguments_is_not_claimed():

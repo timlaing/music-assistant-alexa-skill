@@ -1,5 +1,7 @@
 """Locked, independent snapshots for MA streams and Alexa playback metadata."""
 
+import math
+import threading
 import time
 from copy import deepcopy
 from threading import RLock
@@ -10,6 +12,97 @@ _ma = None
 _alexa = None
 _version = 0
 _player_snapshots = {}
+
+
+# Live-page (MA 2.11) state.
+LIVE_PAGE_TIMEOUT = 6
+_live_lock = threading.Lock()
+_live_pages = {}
+_pending = {}
+_rendered_stream = {}
+_reports = {}
+
+
+def page_live(player_id):
+    if not player_id:
+        return False
+    with _live_lock:
+        return _page_live(player_id)
+
+
+def _page_live(player_id):
+    last_seen = _live_pages.get(player_id)
+    return last_seen is not None and time.time() - last_seen < LIVE_PAGE_TIMEOUT
+
+
+def mark_page_live(player_id):
+    if not player_id:
+        return
+    with _live_lock:
+        if not _page_live(player_id):
+            _pending.pop(player_id, None)
+            _rendered_stream.pop(player_id, None)
+        _live_pages[player_id] = time.time()
+
+
+def queue_live_action(player_id, action, stream_url=None):
+    """Queue an action only if MA can still rely on the open screen."""
+    with _live_lock:
+        if not _page_live(player_id):
+            return False
+        if action != "stream" or stream_key(stream_url) != stream_key(
+            _rendered_stream.get(player_id)
+        ):
+            # Only the last pending action of each kind is needed for a screen.
+            actions = _pending.setdefault(player_id, [])
+            if action in actions:
+                actions.remove(action)
+            actions.append(action)
+        return True
+
+
+def rendered_stream(player_id, initial_url):
+    with _live_lock:
+        if initial_url:
+            return _rendered_stream.setdefault(player_id, initial_url)
+        return _rendered_stream.get(player_id)
+
+
+def set_rendered_stream(player_id, url):
+    with _live_lock:
+        _rendered_stream[player_id] = url
+
+
+def pop_pending(player_id):
+    with _live_lock:
+        return _pending.pop(player_id, [])
+
+
+def set_report(player_id, activity, offset_ms, stream_url, observed_at=None):
+    if not player_id or not math.isfinite(offset_ms) or offset_ms < 0:
+        return
+    with _live_lock:
+        _reports[player_id] = {
+            "activity": activity,
+            "offsetMs": int(offset_ms),
+            "observedAt": observed_at if observed_at is not None else time.time(),
+            "streamUrl": stream_url,
+        }
+
+
+def get_report(player_id):
+    with _live_lock:
+        report = _reports.get(player_id)
+        return dict(report) if report else None
+
+
+def stream_key(url):
+    """Identity of a stream URL: its path, decoded, without the extension."""
+    if not url:
+        return None
+    path = unquote(urlsplit(url).path)
+    head, dot, ext = path.rpartition(".")
+    return head if dot and "/" not in ext else path
 
 
 def get_ma():

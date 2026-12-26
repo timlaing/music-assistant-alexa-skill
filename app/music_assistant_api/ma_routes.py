@@ -11,6 +11,7 @@ from public_urls import rewrite_url
 def register_routes(bp):
     bp.add_url_rule("/push-url", "push_url", push_url, methods=["POST"])
     bp.add_url_rule("/latest-url", "latest_url", latest_url, methods=["GET"])
+    bp.add_url_rule("/control", "control", control, methods=["POST"])
 
 
 def stream_error(payload):
@@ -50,6 +51,9 @@ def push_url():
         image_url = pushed_image(payload, raw_url, base)
     except (TypeError, ValueError):
         return jsonify({"error": "Invalid streamUrl or imageUrl"}), 400
+    player_id = payload.get("playerId")
+    if not isinstance(player_id, str):
+        player_id = None
     version = shared_store.set_ma(
         {
             "streamUrl": stream_url,
@@ -62,12 +66,33 @@ def push_url():
             # url_root) excludes the /ma mount prefix. Redacted to a
             # host placeholder in the diagnostics bundle.
             "push_base": request.host_url.rstrip("/"),
-            "playerId": payload.get("playerId")
-            if isinstance(payload.get("playerId"), str)
-            else None,
+            "playerId": player_id,
         }
     )
-    return jsonify({"status": "ok", "version": version})
+    answer = {"status": "ok", "version": version}
+    if player_id is not None:
+        answer["pageLive"] = bool(payload.get("canSkipSpeech")) and (
+            shared_store.queue_live_action(player_id, "stream", stream_url)
+        )
+    return jsonify(answer)
+
+
+def control():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        payload = {}
+    player_id = payload.get("playerId")
+    if isinstance(player_id, str):
+        player_id = player_id.strip() or None
+    else:
+        player_id = None
+    command = payload.get("command")
+    if command not in ("pause", "resume"):
+        return jsonify({"error": "Unsupported command", "pageLive": False}), 400
+    live = bool(payload.get("canSkipSpeech")) and shared_store.queue_live_action(
+        player_id, command
+    )
+    return jsonify({"pageLive": live})
 
 
 def latest_url():

@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from pathlib import Path
 
 import shared_store
@@ -9,6 +10,31 @@ from app_settings import get_setting
 from flask import jsonify, request
 
 logger = logging.getLogger(__name__)
+
+
+def _live_page_response(player, report):
+    """Build a playback-state response from an MA 2.11 live-page report."""
+    activity = report.get("activity")
+    if activity == "PLAYING" and not shared_store.page_live(player):
+        activity = "STOPPED"
+    try:
+        store = shared_store.get_player_snapshot(player)
+        latest = store.get("streamUrl") if isinstance(store, dict) else None
+    except Exception:
+        latest = None
+    current = bool(latest) and shared_store.stream_key(
+        report.get("streamUrl")
+    ) == shared_store.stream_key(latest)
+    observed_at = report.get("observedAt", time.time())
+    return jsonify(
+        {
+            "activity": activity,
+            "offsetMs": report.get("offsetMs"),
+            "current": current,
+            "observedAt": report.get("observedAt"),
+            "ageSeconds": max(0.0, time.time() - float(observed_at)),
+        }
+    )
 
 
 def register_routes(bp):
@@ -99,4 +125,7 @@ def register_routes(bp):
         player = request.args.get("player_id", "").strip()
         if not player:
             return jsonify({"error": "player_id is required"}), 400
+        report = shared_store.get_report(player)
+        if report is not None:
+            return _live_page_response(player, report)
         return jsonify(echo_position.report(player))

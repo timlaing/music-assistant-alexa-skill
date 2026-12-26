@@ -109,7 +109,8 @@
                 },
                 {
                   "type": "SendEvent",
-                  "arguments": ["MetadataRefresh", "${refreshTick}"]
+                  "arguments": ["MetadataRefresh", "${refreshTick}"],
+                  "components": ["maReport"]
                 }
               ]
             }
@@ -225,8 +226,22 @@
                       "onPlay": [
                         {
                           "type": "SetValue",
+                          "componentId": "maReport",
+                          "property": "text",
+                          "value": "${event.currentTime}|${event.paused ? 'false' : 'true'}|0|${utcTime}"
+                        },
+                        {
+                          "type": "SetValue",
                           "property": "videoTotalValue",
                           "value": "${event.duration}"
+                        }
+                      ],
+                      "onPause": [
+                        {
+                          "type": "SetValue",
+                          "componentId": "maReport",
+                          "property": "text",
+                          "value": "${event.currentTime}|false|0|${utcTime}"
                         }
                       ],
                       "onTrackUpdate": [
@@ -237,6 +252,12 @@
                         }
                       ],
                       "onTimeUpdate": [
+                        {
+                          "type": "SetValue",
+                          "componentId": "maReport",
+                          "property": "text",
+                          "value": "${event.currentTime}|${event.paused ? 'false' : 'true'}|0|${utcTime}"
+                        },
                         {
                           "type": "SetValue",
                           "property": "videoProgressValue",
@@ -327,6 +348,15 @@
                           ]
                         }
                       ]
+                    },
+                    {
+                      "type": "Text",
+                      "id": "maReport",
+                      "position": "absolute",
+                      "width": 1,
+                      "height": 1,
+                      "opacity": 0,
+                      "text": ""
                     },
                     {
                       "description": "Indeterminate Slider Container",
