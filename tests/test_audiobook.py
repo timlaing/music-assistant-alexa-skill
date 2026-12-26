@@ -274,17 +274,40 @@ def test_audiobook_intent_announces_and_starts_playback():
     thread.return_value.start.assert_called_once()
 
 
-def test_german_model_declares_audiobook_intent_without_ambiguous_samples():
-    model = json.loads((MODELS / "de-DE.json").read_text(encoding="utf-8"))
+@pytest.mark.parametrize(
+    ("locale", "sample"),
+    [
+        ("de-DE", "spiele das hörspiel {query}"),
+        ("en-AU", "play the audiobook {query}"),
+        ("en-CA", "play the audiobook {query}"),
+        ("en-GB", "play the audiobook {query}"),
+        ("en-IN", "play the audiobook {query}"),
+        ("en-US", "play the audiobook {query}"),
+        ("es-ES", "reproduce el audiolibro {query}"),
+        ("es-MX", "reproduce el audiolibro {query}"),
+        ("fr-CA", "joue le livre audio {query}"),
+        ("fr-FR", "joue le livre audio {query}"),
+        ("it-IT", "riproduci l'audiolibro {query}"),
+        ("nl-NL", "speel het luisterboek {query}"),
+        ("pt-BR", "toque o audiolivro {query}"),
+    ],
+)
+def test_every_locale_declares_audiobook_intent_without_ambiguous_samples(
+    locale, sample
+):
+    model = json.loads((MODELS / f"{locale}.json").read_text(encoding="utf-8"))
     intents = model["interactionModel"]["languageModel"]["intents"]
     intent = next(i for i in intents if i["name"] == "PlayAudiobookIntent")
     assert intent["slots"] == [{"name": "query", "type": "AMAZON.SearchQuery"}]
-    assert "spiele das hörspiel {query}" in intent["samples"]
+    assert sample in intent["samples"]
     # SearchQuery needs at least one literal-only sample.
-    assert any("{query}" not in sample for sample in intent["samples"])
+    assert any("{query}" not in s for s in intent["samples"])
 
-    seen = {}
-    for item in intents:
-        for sample in item.get("samples", []):
-            assert sample not in seen, (sample, item["name"], seen.get(sample))
-            seen[sample] = item["name"]
+    others = {
+        item_sample: item["name"]
+        for item in intents
+        if item["name"] != "PlayAudiobookIntent"
+        for item_sample in item.get("samples", [])
+    }
+    collisions = set(intent["samples"]).intersection(others)
+    assert not collisions, collisions

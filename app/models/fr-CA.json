@@ -37,6 +37,20 @@
           ]
         },
         {
+          "name": "PlayAudiobookIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "joue le livre audio {query}",
+            "lance le livre audio {query}",
+            "joue le livre audio"
+          ]
+        },
+        {
           "name": "AMAZON.CancelIntent",
           "samples": ["annuler", "laisse tomber", "oublie ça"]
         },

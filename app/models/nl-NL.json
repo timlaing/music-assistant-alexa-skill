@@ -29,6 +29,20 @@
           ]
         },
         {
+          "name": "PlayAudiobookIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "speel het luisterboek {query}",
+            "start het luisterboek {query}",
+            "speel het luisterboek"
+          ]
+        },
+        {
           "name": "AMAZON.CancelIntent",
           "samples": ["annuleren", "laat maar", "vergeet het"]
         },
