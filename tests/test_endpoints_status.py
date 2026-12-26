@@ -454,6 +454,40 @@ def test_provider_status_extracts_alexa_config():
     assert alexa["secure_keys"] == ["password"]
 
 
+def test_provider_status_recognizes_alexa_devices_domain():
+    """MA 2.12's Community Catalog 'alexa_devices' provider is an Alexa provider."""
+    configs = [
+        SimpleNamespace(
+            domain="alexa",
+            name="Legacy Alexa",
+            enabled=False,
+            status="disabled",
+            last_error=None,
+            instance_id="old",
+            values={},
+        ),
+        SimpleNamespace(
+            domain="alexa_devices",
+            name="Alexa Devices",
+            enabled=True,
+            status="loaded",
+            last_error=None,
+            instance_id="new",
+            values={
+                "username": SimpleNamespace(type="string", value="owner@example.com"),
+            },
+        ),
+    ]
+    overview = status._provider_status(configs)
+    assert [entry["domain"] for entry in overview["instances"]] == [
+        "alexa",
+        "alexa_devices",
+    ]
+    assert [entry["instance_id"] for entry in overview["alexa"]] == ["old", "new"]
+    masked = status._diagnostics_redact(overview)
+    assert masked["alexa"][1]["config"]["username"] == "<redacted>"
+
+
 def test_diagnostics_bundle_records_errors_instead_of_failing(client, monkeypatch):
     with app.test_request_context("/status"):
         data = status._diagnostics_bundle()
