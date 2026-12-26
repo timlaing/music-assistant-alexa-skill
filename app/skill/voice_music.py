@@ -75,19 +75,18 @@ def base_title(name):
 
 
 _EPISODE_LABEL = re.compile(r"\b(?:folge|episode|teil|chapter)\s*(\d+)\b", re.I)
-_EPISODE_PREFIX = re.compile(
-    r"^\s*(?:folge|episode|teil|chapter)\s*\d+\s*[:.\-–—]?\s*", re.I
-)
 
 
-def episode_number(text):
-    match = _EPISODE_LABEL.search(text)
-    return int(match.group(1)) if match else None
-
-
-def audiobook_title(name):
-    """Audiobook name without episode labels such as 'Folge 11:'."""
-    return _EPISODE_LABEL.sub(" ", _EPISODE_PREFIX.sub("", name))
+def audiobook_parts(name):
+    """Return the normalized series, episode number and title."""
+    match = _EPISODE_LABEL.search(name)
+    if match is None:
+        return "", None, normalized(name)
+    return (
+        normalized(name[: match.start()]),
+        int(match.group(1)),
+        normalized(name[match.end() :]),
+    )
 
 
 def shuffle(items):
@@ -132,51 +131,42 @@ def artist_matches(item, requested):
     )
 
 
-def select_audiobook(candidates, query):
+def select_audiobook(candidates, query, *, aliases=()):
     """Pick one audiobook by exact title or series/episode, never by fuzzy guess."""
     requested = normalized(query)
-    requested_episode = episode_number(query)
-    requested_title = normalized(audiobook_title(query))
-
-    def title(item):
-        return normalized(audiobook_title(item.name))
-
-    tiers = [[item for item in candidates if normalized(item.name) == requested]]
-    if requested_title:
-        if requested_episode is not None:
-            tiers.append(
-                [
-                    item
-                    for item in candidates
-                    if episode_number(item.name) == requested_episode
-                    and (
-                        title(item) == requested_title or requested_title in title(item)
-                    )
-                ]
-            )
-        else:
-            tiers.append(
-                [item for item in candidates if title(item) == requested_title]
-            )
-            tiers.append(
-                [
-                    item
-                    for item in candidates
-                    if len(requested_title) >= 4
-                    and title(item).endswith(requested_title)
-                ]
-            )
-    elif requested_episode is not None:
+    series, episode, title = audiobook_parts(query)
+    qualifier = series + title
+    names = [(item, item.name) for item in candidates] + list(aliases)
+    parsed = [(item, *audiobook_parts(name)) for item, name in names]
+    tiers = [[item for item, name in names if normalized(name) == requested]]
+    if qualifier:
+        eligible = [
+            (item, item_series, item_title)
+            for item, item_series, item_episode, item_title in parsed
+            if episode is None or episode == item_episode
+        ]
         tiers.append(
             [
                 item
-                for item in candidates
-                if episode_number(item.name) == requested_episode
+                for item, item_series, item_title in eligible
+                if qualifier == item_series + item_title
             ]
         )
-    for matches in tiers:
+        tiers.append(
+            [item for item, _, item_title in eligible if qualifier == item_title]
+        )
+        if episode is not None:
+            tiers.append(
+                [item for item, item_series, _ in eligible if qualifier == item_series]
+            )
+    elif episode is not None:
+        tiers.append(
+            [item for item, _, item_episode, _ in parsed if episode == item_episode]
+        )
+    for tier in tiers:
+        matches = {id(item): item for item in tier}
         if len(matches) == 1:
-            return matches[0]
+            return next(iter(matches.values()))
         if len(matches) > 1:
             raise ValueError(
                 "I found more than one audiobook for that title. Please be more specific."
@@ -186,23 +176,43 @@ def select_audiobook(candidates, query):
 
 async def find_audiobook(client, query):
     """Search the full catalogue plus the library, deduplicating shared items."""
-    library, catalogue = await asyncio.gather(
-        client.music.get_library_audiobooks(search=query, limit=25),
-        client.music.search(
-            query, media_types=[MediaType.AUDIOBOOK], limit=25, library_only=False
-        ),
+    # Without a background listener, the client reads each reply directly.
+    library = await client.music.get_library_audiobooks(search=query, limit=25)
+    catalogue = await client.music.search(
+        query, media_types=[MediaType.AUDIOBOOK], limit=25, library_only=False
     )
-    candidates = []
-    seen = set()
-    for item in list(library) + list(getattr(catalogue, "audiobooks", [])):
+    groups = []
+    for index, item in enumerate([*library, *catalogue.audiobooks]):
         if not getattr(item, "available", True):
             continue
-        key = getattr(item, "uri", None) or id(item)
-        if key in seen:
-            continue
-        seen.add(key)
-        candidates.append(item)
-    return select_audiobook(candidates, query)
+        keys = {
+            (mapping.provider_instance, mapping.item_id)
+            for mapping in getattr(item, "provider_mappings", ())
+        }
+        if item.uri:
+            keys.add(item.uri)
+        names = {item.name}
+        remaining = []
+        preferred = (index, item)
+        for rank, representative, group_keys, group_names in groups:
+            if keys & group_keys:
+                keys.update(group_keys)
+                names.update(group_names)
+                if rank < preferred[0]:
+                    preferred = (rank, representative)
+            else:
+                remaining.append((rank, representative, group_keys, group_names))
+        remaining.append((*preferred, keys, names))
+        groups = remaining
+
+    candidates = [item for _, item, _, _ in groups]
+    aliases = [
+        (item, name)
+        for _, item, _, names in groups
+        for name in names
+        if name != item.name
+    ]
+    return select_audiobook(candidates, query, aliases=aliases)
 
 
 async def find_music(client, query, kind):
@@ -654,7 +664,7 @@ def station_matches(left, right):
         keys = {(item.provider, item.item_id)}
         for mapping in getattr(item, "provider_mappings", []):
             keys.add((mapping.provider_instance, mapping.item_id))
-            keys.add((mapping.provider_domain, mapping.item_id))
+            keys.add((mapping.provider_instance, mapping.item_id))
         return keys
 
     return bool(identities(left) & identities(right))
