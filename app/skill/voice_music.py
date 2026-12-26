@@ -186,7 +186,7 @@ async def find_audiobook(client, query):
         if not getattr(item, "available", True):
             continue
         keys = {
-            (mapping.provider_domain, mapping.item_id)
+            (mapping.provider_instance, mapping.item_id)
             for mapping in getattr(item, "provider_mappings", ())
         }
         if item.uri:
@@ -664,7 +664,7 @@ def station_matches(left, right):
         keys = {(item.provider, item.item_id)}
         for mapping in getattr(item, "provider_mappings", []):
             keys.add((mapping.provider_instance, mapping.item_id))
-            keys.add((mapping.provider_domain, mapping.item_id))
+            keys.add((mapping.provider_instance, mapping.item_id))
         return keys
 
     return bool(identities(left) & identities(right))

@@ -197,6 +197,29 @@ async def test_find_audiobook_serializes_searches_and_merges_provider_identity(
     assert await v.find_audiobook(client, "Papis Pony") is library
 
 
+@run_async
+async def test_find_audiobook_keeps_provider_instances_distinct():
+    books = [
+        Audiobook(
+            item_id="book.m4b",
+            provider=instance,
+            name="Folge 11: Papis Pony",
+            provider_mappings={
+                ProviderMapping(
+                    item_id="book.m4b",
+                    provider_domain="filesystem_local",
+                    provider_instance=instance,
+                )
+            },
+        )
+        for instance in ("filesystem_local--one", "filesystem_local--two")
+    ]
+    client = client_with_books(catalogue=books)
+
+    with pytest.raises(ValueError, match="more than one"):
+        await v.find_audiobook(client, "Papis Pony")
+
+
 def test_announce_audiobook_handles_string_authors():
     item = book("Folge 11: Papis Pony", authors="Bibi & Tina")
     assert v.announce("audiobook", item) == (
