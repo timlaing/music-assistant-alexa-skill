@@ -74,6 +74,22 @@ def base_title(name):
     return name[:bracket].rstrip() if bracket != -1 else name
 
 
+_EPISODE_LABEL = re.compile(r"\b(?:folge|episode|teil|chapter)\s*(\d+)\b", re.I)
+_EPISODE_PREFIX = re.compile(
+    r"^\s*(?:folge|episode|teil|chapter)\s*\d+\s*[:.\-–—]?\s*", re.I
+)
+
+
+def episode_number(text):
+    match = _EPISODE_LABEL.search(text)
+    return int(match.group(1)) if match else None
+
+
+def audiobook_title(name):
+    """Audiobook name without episode labels such as 'Folge 11:'."""
+    return _EPISODE_LABEL.sub(" ", _EPISODE_PREFIX.sub("", name))
+
+
 def shuffle(items):
     """Uniform random order for playback, drawn from the OS entropy source."""
     for end in range(len(items) - 1, 0, -1):
@@ -116,7 +132,82 @@ def artist_matches(item, requested):
     )
 
 
+def select_audiobook(candidates, query):
+    """Pick one audiobook by exact title or series/episode, never by fuzzy guess."""
+    requested = normalized(query)
+    requested_episode = episode_number(query)
+    requested_title = normalized(audiobook_title(query))
+
+    def title(item):
+        return normalized(audiobook_title(item.name))
+
+    tiers = [[item for item in candidates if normalized(item.name) == requested]]
+    if requested_title:
+        if requested_episode is not None:
+            tiers.append(
+                [
+                    item
+                    for item in candidates
+                    if episode_number(item.name) == requested_episode
+                    and (
+                        title(item) == requested_title or requested_title in title(item)
+                    )
+                ]
+            )
+        else:
+            tiers.append(
+                [item for item in candidates if title(item) == requested_title]
+            )
+            tiers.append(
+                [
+                    item
+                    for item in candidates
+                    if len(requested_title) >= 4
+                    and title(item).endswith(requested_title)
+                ]
+            )
+    elif requested_episode is not None:
+        tiers.append(
+            [
+                item
+                for item in candidates
+                if episode_number(item.name) == requested_episode
+            ]
+        )
+    for matches in tiers:
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            raise ValueError(
+                "I found more than one audiobook for that title. Please be more specific."
+            )
+    raise ValueError("I could not find that audiobook.")
+
+
+async def find_audiobook(client, query):
+    """Search the full catalogue plus the library, deduplicating shared items."""
+    library, catalogue = await asyncio.gather(
+        client.music.get_library_audiobooks(search=query, limit=25),
+        client.music.search(
+            query, media_types=[MediaType.AUDIOBOOK], limit=25, library_only=False
+        ),
+    )
+    candidates = []
+    seen = set()
+    for item in list(library) + list(getattr(catalogue, "audiobooks", [])):
+        if not getattr(item, "available", True):
+            continue
+        key = getattr(item, "uri", None) or id(item)
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append(item)
+    return select_audiobook(candidates, query)
+
+
 async def find_music(client, query, kind):
+    if kind == "audiobook":
+        return await find_audiobook(client, query)
     title, artist = (
         title_and_artist(query) if kind in ("track", "album") else (query, None)
     )
@@ -166,7 +257,14 @@ async def active_queue(client, player_id):
 
 
 def artist_names(item):
-    return ", ".join(a.name for a in getattr(item, "artists", None) or [] if a.name)
+    entries = getattr(item, "artists", None) or getattr(item, "authors", None) or []
+    if isinstance(entries, str):
+        return entries
+    names = [
+        entry if isinstance(entry, str) else getattr(entry, "name", None)
+        for entry in entries
+    ]
+    return ", ".join(name for name in names if name)
 
 
 def announce(kind, item):
@@ -178,6 +276,7 @@ def announce(kind, item):
         "album": "Playing the album " + item.name + by,
         "artist": "Playing songs by " + item.name,
         "playlist": "Playing your playlist " + item.name,
+        "audiobook": "Playing the audiobook " + item.name + by,
     }[kind] + "."
 
 
@@ -889,6 +988,7 @@ MUSIC_INTENTS = {
     "PlayPlaylistIntent": "playlist",
     "PlayArtistIntent": "artist",
     "PlayAlbumIntent": "album",
+    "PlayAudiobookIntent": "audiobook",
 }
 INFO_INTENTS = {
     "WhatsPlayingIntent": "current",
@@ -1057,6 +1157,8 @@ class VoiceMusicHandler(AbstractRequestHandler):
         if name in RADIO_INTENTS:
             return self._start_radio(response, player, name, query)
         if (name in MUSIC_INTENTS or name == "PlayNextIntent") and not query.strip():
+            if name == "PlayAudiobookIntent":
+                return say(response, "Please say an audiobook or audio drama name.")
             return say(response, "Please say a song, artist, album or playlist name.")
         if name == "PlayNextIntent":
             return self._play_next(response, player, handler_input, query)

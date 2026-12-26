@@ -27,6 +27,25 @@
           ]
         },
         {
+          "name": "PlayAudiobookIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "spiele das hörspiel {query}",
+            "spiel das hörspiel {query}",
+            "starte das hörspiel {query}",
+            "spiele das hörbuch {query}",
+            "spiel das hörbuch {query}",
+            "starte das hörbuch {query}",
+            "spiele das hörspiel",
+            "spiele das hörbuch"
+          ]
+        },
+        {
           "name": "AMAZON.PauseIntent",
           "samples": []
         },
