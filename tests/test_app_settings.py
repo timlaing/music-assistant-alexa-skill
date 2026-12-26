@@ -46,6 +46,36 @@ def test_migration_preserves_values_and_never_overrides_web_edits(
     assert stat.S_IMODE(instance.path.stat().st_mode) == 0o600
 
 
+def test_literal_environment_username_is_trimmed(client, monkeypatch):
+    monkeypatch.setenv("APP_USERNAME", "  test-user  ")
+
+    response = client.get("/ma/latest-url", auth=("test-user", "test-password"))
+
+    assert response.status_code == 404
+    assert response.json == {"error": "No URL available"}
+
+
+@pytest.mark.parametrize(
+    ("legacy_username", "expected"),
+    [("  legacy-user  ", "legacy-user"), ("   ", "ma-local-alexa-api")],
+)
+def test_migration_normalizes_legacy_username(tmp_path, legacy_username, expected):
+    legacy = tmp_path / "options.json"
+    legacy.write_text(json.dumps({"api_username": legacy_username}))
+    instance = store()
+
+    instance.migrate(legacy)
+
+    assert instance.values["api_username"] == expected
+
+
+def test_snapshot_normalizes_existing_saved_username():
+    instance = store()
+    instance.write({**instance.snapshot(), "api_username": "  saved-user  "})
+
+    assert SettingsStore(instance.path).snapshot()["api_username"] == "saved-user"
+
+
 def test_first_start_generates_password_once(tmp_path, monkeypatch):
     monkeypatch.setenv("HA_INGRESS_ENABLED", "true")
     monkeypatch.setenv("ADDON_OPTIONS_PATH", str(tmp_path / "missing.json"))
@@ -147,6 +177,7 @@ def test_unreadable_secrets_reject_their_own_paths(monkeypatch, tmp_path):
         {"aws_default_region": "us-east-1"},
         {"lwa_redirect_uri": "https://elsewhere.example.com"},
         {"api_username": ""},
+        {"api_username": "   "},
         {"skill_certificate_type": "SelfSigned"},
         {"lwa_client_secret": "secret\nvalue"},
     ],
@@ -178,7 +209,7 @@ def test_ingress_save_changes_runtime_auth_deployment_and_callback(client, monke
     payload = {
         "revision": before["revision"],
         "values": {
-            "api_username": "new-user",
+            "api_username": "  new-user  ",
             "api_password": "new-password",
             "skill_hostname": "https://new.example.com/ma-alexa-skill/",
             "locale": "en-GB",

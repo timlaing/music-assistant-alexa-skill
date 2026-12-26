@@ -73,7 +73,10 @@ def _normalize_setting(key, value):
         raise SettingsError("Settings must be plain text without control characters.")
     if key in SECRET_FIELDS:
         return value
-    return value.strip()
+    value = value.strip()
+    if key == "api_username" and not value:
+        raise SettingsError("Set an API username.")
+    return value
 
 
 def _validated_payload_parts(payload):
@@ -169,7 +172,7 @@ def _environment(key):
         return value.lower() in ("true", "1", "yes", "on")
     if (key in SECRET_FIELDS or key == "api_username") and Path(value).is_file():
         return Path(value).read_text().strip()
-    return value
+    return value.strip() if key == "api_username" else value
 
 
 class SettingsStore:
@@ -189,11 +192,12 @@ class SettingsStore:
 
     def snapshot(self):
         with _LOCK:
-            return (
-                dict(self.values)
-                if self.values is not None
-                else {key: _environment(key) for key in DEFAULTS}
-            )
+            if self.values is None:
+                return {key: _environment(key) for key in DEFAULTS}
+            values = dict(self.values)
+            if isinstance(values["api_username"], str):
+                values["api_username"] = values["api_username"].strip()
+            return values
 
     def write(self, values):
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -221,7 +225,12 @@ class SettingsStore:
                     raise SettingsError("Legacy add-on settings are invalid.")
                 for key in DEFAULTS:
                     if key in options and options[key] is not None:
-                        values[key] = options[key]
+                        value = options[key]
+                        values[key] = (
+                            value.strip()
+                            if key == "api_username" and isinstance(value, str)
+                            else value
+                        )
             # Never import the unused AWS region or the now-derived callback.
             if values["skill_certificate_type"] == "SelfSigned":
                 validate_certificate(values["skill_certificate_pem"])
