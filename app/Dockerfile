@@ -15,7 +15,15 @@ COPY rootfs /
 # The consolidated add-on API lives in this repository alongside the add-on
 # metadata; copy only the runtime source files, not build metadata or secrets.
 COPY *.py requirements.lock.txt skill.json /app/src/
-COPY alexa_api endpoints locales models music_assistant_api skill templates translations /app/src/
+COPY alexa_api/ /app/src/alexa_api/
+COPY assets/ /app/src/assets/
+COPY endpoints/ /app/src/endpoints/
+COPY locales/ /app/src/locales/
+COPY models/ /app/src/models/
+COPY music_assistant_api/ /app/src/music_assistant_api/
+COPY skill/ /app/src/skill/
+COPY templates/ /app/src/templates/
+COPY translations/ /app/src/translations/
 
 RUN apk add --update --no-cache \
     py3-pip \

@@ -34,7 +34,7 @@ from ui_markup import banner, banner_icon, row, timeline
 status_bp = Blueprint("status_bp", __name__)
 _log = logging.getLogger(__name__)
 
-TEST_AUDIO_FILE = Path(__file__).resolve().parents[2] / "assets" / "test-tone.mp3"
+TEST_AUDIO_FILE = Path(__file__).resolve().parents[1] / "assets" / "test-tone.mp3"
 
 # Repeated display fragments kept as constants.
 TESTING_ENABLED = "testing enabled"

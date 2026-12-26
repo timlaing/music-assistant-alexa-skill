@@ -33,26 +33,32 @@ jobs:
 
       - name: Get changed add-ons
         id: changed_addons
+        env:
+          CHANGED_FILES: ${{ steps.changed_files.outputs.all }}
+          ADDONS: ${{ steps.addons.outputs.addons }}
         run: |
-          declare -a changed_addons
-          for addon in ${{ steps.addons.outputs.addons }}; do
-            if [[ "${{ steps.changed_files.outputs.all }}" =~ $addon ]]; then
-              for file in ${{ env.MONITORED_FILES }}; do
-                if [[ "${{ steps.changed_files.outputs.all }}" =~ $addon/$file ]] && [[ ! "${changed_addons[@]}" =~ $addon ]]; then
-                  changed_addons+=("\"${addon}\",");
-                fi
-              done
-            fi
+          changed_addons=()
+          read -r -a files <<< "$CHANGED_FILES"
+          for addon in $ADDONS; do
+            for file in "${files[@]}"; do
+              [[ "$file" == "$addon/"* ]] || continue
+              # The consolidated add-on ships runtime code from its build context.
+              if [[ "$addon" != app ]]; then
+                relative=${file#"$addon/"}
+                [[ " $MONITORED_FILES " == *" ${relative%%/*} "* ]] || continue
+              fi
+              changed_addons+=("$addon")
+              break
+            done
           done
 
-          changed=$(echo ${changed_addons[@]} | rev | cut -c 2- | rev)
-
-          if [[ -n ${changed} ]]; then
-            echo "Changed add-ons: $changed";
-            echo "changed=true" >> $GITHUB_OUTPUT;
-            echo "addons=[$changed]" >> $GITHUB_OUTPUT;
+          if (( ${#changed_addons[@]} )); then
+            changed=$(printf '%s\n' "${changed_addons[@]}" | jq -Rsc 'split("\n")[:-1]')
+            echo "Changed add-ons: $changed"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "addons=$changed" >> "$GITHUB_OUTPUT"
           else
-            echo "No add-on had any monitored files changed (${{ env.MONITORED_FILES }})";
+            echo "No add-on build inputs changed"
           fi
   build:
     needs: init

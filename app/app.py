@@ -397,9 +397,8 @@ def docs():
     return maa_swagger.render()
 
 
-# Packaged UI assets (app icon, stylesheet, shell script). Copied to
-# /app/assets by the image build next to the copied application directories.
-ASSETS_DIR = Path(__file__).resolve().parents[1] / "assets"
+# The UI assets ship beside the Python sources in both image variants.
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 
 
 @app.route("/assets/<path:filename>", methods=["GET"])

@@ -32,7 +32,7 @@ def test_asset_contents_match_packaged_files(client):
     stylesheet = client.get("/assets/ui.css", headers=AUTH)
     assert stylesheet.status_code == 200
     assert stylesheet.mimetype == "text/css"
-    assert stylesheet.data == (REPO_ROOT / "assets" / "ui.css").read_bytes()
+    assert stylesheet.data == (REPO_ROOT / "app" / "assets" / "ui.css").read_bytes()
 
     script = client.get("/assets/ui-shell.js", headers=AUTH)
     assert script.status_code == 200
