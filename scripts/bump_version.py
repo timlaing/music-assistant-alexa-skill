@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Bump the patch version in the top-level VERSION file, sync add-on config, and stage changes.
+"""Bump the patch version in the top-level VERSION file and stage it.
 
 Behavior:
 - Parse VERSION as MAJOR.MINOR.PATCH plus optional suffix (e.g. -beta) and increment PATCH.
 - Preserve any suffix when bumping (e.g. 0.0.2-beta -> 0.0.3-beta).
-- Run `scripts/sync_version.py` to keep `addons/.../config.json` in sync.
 - Stage updated files (`git add`) so the commit includes the change.
 
 This script is intended to be run from a repo-local pre-commit hook so version
@@ -19,7 +18,6 @@ from typing import List
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION_FILE = ROOT / "VERSION"
-SYNC_SCRIPT = ROOT / "scripts" / "sync_version.py"
 
 
 def read_version():
@@ -44,20 +42,6 @@ def bump_version_string(v: str) -> str:
     major, minor, patch, suffix = m.groups()
     new_patch = int(patch) + 1
     return f"{major}.{minor}.{new_patch}{suffix}"
-
-
-def run_sync():
-    if SYNC_SCRIPT.exists():
-        try:
-            # prefer python3
-            py = "python3"
-            subprocess.run([py, str(SYNC_SCRIPT)], check=True)
-        except Exception:
-            try:
-                subprocess.run(["python", str(SYNC_SCRIPT)], check=True)
-            except Exception:
-                # best effort; don't block commit on failure
-                print("Warning: failed to run sync_version.py", file=sys.stderr)
 
 
 def get_staged_files() -> List[str]:
@@ -96,7 +80,6 @@ def main():
         if (
             f == "Dockerfile"
             or f.startswith("app/")
-            or f.startswith("addons/")
             or f.startswith(".github/workflows/")
         ):
             need_bump = True
@@ -115,17 +98,9 @@ def main():
         print(f"Version unchanged: {cur}")
         return 0
 
-    # Update VERSION and sync config.json
     write_version(new)
     print(f"Bumped VERSION: {cur} -> {new}")
-    run_sync()
-
-    # Stage the updated files so the user's commit includes them automatically
-    addon_cfg = ROOT / "addons" / "music-assistant-skill" / "config.json"
-    to_stage = [VERSION_FILE]
-    if addon_cfg.exists():
-        to_stage.append(addon_cfg)
-    git_add(to_stage)
+    git_add([VERSION_FILE])
     return 0
 
 

@@ -60,7 +60,7 @@ Use [timlaing/music-assistant-alexa-api](https://github.com/timlaing/music-assis
 3. Configure the public HTTPS endpoints described below, then follow [Skill Setup](#skill-setup) to register LWA, connect Amazon and create or update your personal skill.
 4. In Music Assistant's Alexa provider, set **API URL** to the add-on LAN base URL, such as `http://<HA-LAN-IP>:5000`, without `/ma`. Use the add-on API username and password for Basic Auth.
 
-The maintained add-on is a separate implementation from the development wrapper in [`addons/music-assistant-skill`](addons/music-assistant-skill/README.md). Use the companion repository's [setup guide](https://github.com/timlaing/music-assistant-alexa-api#configuration) and [option reference](https://github.com/timlaing/music-assistant-alexa-api/blob/main/music-assistant-alexa-api/DOCS.md) for Supervisor deployment.
+Use the companion repository’s [setup guide](https://github.com/timlaing/music-assistant-alexa-api#configuration) and [option reference](https://github.com/timlaing/music-assistant-alexa-api/blob/main/music-assistant-alexa-api/DOCS.md) for Supervisor deployment.
 
 #### Public HTTPS and Nginx Proxy Manager
 
