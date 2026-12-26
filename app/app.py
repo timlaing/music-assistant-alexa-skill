@@ -3,7 +3,6 @@ import json
 import logging
 import os
 import re
-import threading
 import time
 from pathlib import Path
 
@@ -11,11 +10,9 @@ import alexa_api as alexa_api
 import music_assistant_api as ma_api
 import swagger_ui as maa_swagger
 from app_settings import initialize
-from ask_sdk_core.skill import CustomSkill
 from endpoints import devices_bp, invocations_bp, simulator_bp, status_bp
 from env_secrets import get_env_secret
 from flask import Flask, Response, g, jsonify, redirect, request, send_from_directory
-from private_access import get_allowed_skill_id
 
 # The SDK imports an unused DynamoDB client that still requires a region.
 # This internal compatibility default is not an application setting.
@@ -24,13 +21,11 @@ from flask_ask_sdk.skill_adapter import SkillAdapter
 from ingress import IngressMiddleware, ui_path
 from ingress import enabled as ingress_enabled
 from setup_helpers import ask_home_from_credentials_dir
-from signal_helpers import register_signal_handlers
 from skill.lambda_function import (
     sb,  # sb is the SkillBuilder from skill/lambda_function.py
 )
 from skill_deployment import register_setup
 from werkzeug.middleware.dispatcher import DispatcherMiddleware
-from werkzeug.wrappers import Response as BaseResponse
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 initialize()
@@ -77,28 +72,8 @@ try:
         app.logger.info("Using ASK credentials under HOME=%s", ask_home)
 except Exception:
     pass
-
-
-class LiveVerifiedSkill(CustomSkill):
-    """CustomSkill that checks the live verified skill ID on every invoke.
-
-    ``check_private_access()`` reads ``get_allowed_skill_id()`` per request, so
-    the SDK must resolve the same source at invocation time: a redeployment to
-    a different skill ID takes effect without restarting the service.
-    """
-
-    @property
-    def skill_id(self):
-        return get_allowed_skill_id() or None
-
-    @skill_id.setter
-    def skill_id(self, _startup_id):
-        """Ignore the startup ID captured by the SDK builder."""
-
-
-app.config["ALEXA_SKILL"] = LiveVerifiedSkill(sb.skill_configuration)
 skill_adapter = SkillAdapter(
-    skill=app.config["ALEXA_SKILL"],
+    skill=sb.create(),
     skill_id="",  # pyright: ignore[reportArgumentType]
     app=app,
 )
@@ -147,6 +122,33 @@ class BasicAuthMiddleware:
         return [b"Access denied"]
 
 
+@app.before_request
+def _inject_simulator_signature_headers():
+    """If the incoming request is from the simulator and lacks Alexa
+    signature headers, allow simulator-provided fallbacks to be injected so
+    the ask-sdk verifier sees them. This is intended for local development
+    only.
+    """
+    try:
+        if request.path == "/" and request.method == "POST":
+            # If real Signature headers are missing, accept simulator fallbacks
+            env = request.environ
+            if not request.headers.get("Signature"):
+                sim_sig = request.headers.get(
+                    "X-Simulator-Signature"
+                ) or request.args.get("sim_signature")
+                if sim_sig:
+                    env["HTTP_SIGNATURE"] = sim_sig
+            if not request.headers.get("SignatureCertChainUrl"):
+                sim_cert = request.headers.get(
+                    "X-Simulator-CertUrl"
+                ) or request.args.get("sim_cert")
+                if sim_cert:
+                    env["HTTP_SIGNATURECERTCHAINURL"] = sim_cert
+    except Exception:
+        pass
+
+
 # Respect X-Forwarded-* headers when running behind a reverse proxy so
 # `request.host_url` and `request.scheme` reflect the external client URL.
 # Apply ProxyFix to both apps before wiring the dispatcher.
@@ -159,151 +161,13 @@ app.wsgi_app = DispatcherMiddleware(
     app.wsgi_app, {"/ma": ma_app.wsgi_app, "/alexa": alexa_app.wsgi_app}
 )
 app.wsgi_app = IngressMiddleware(app.wsgi_app)
-
-
-_IMAGEPROXY_ID_RE = re.compile(r"^[0-9a-fA-F]{16,128}$")
-_IMAGEPROXY_PATH_RE = re.compile(r"^/imageproxy/[0-9a-fA-F]{16,128}$")
-_IMAGEPROXY_MAX_BYTES = 8 * 1024 * 1024
-_IMAGEPROXY_ALLOWED_FMTS = frozenset({"jpg", "jpeg", "png", "webp"})
-_IMAGEPROXY_CONTENT_TYPES = (
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-    "image/gif",
-)
-_imageproxy_tls = threading.local()
-
-
-def _imageproxy_enabled():
-    return os.environ.get("IMAGE_PROXY_VIA_SKILL", "false").lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
-    )
-
-
-def _imageproxy_session():
-    """Return a thread-local requests.Session for upstream artwork fetches."""
-    import requests as _requests
-
-    sess = getattr(_imageproxy_tls, "session", None)
-    if sess is None:
-        sess = _requests.Session()
-        _imageproxy_tls.session = sess
-    return sess
-
-
-def _imageproxy_ma_base():
-    """Return the validated MA artwork base URL, or None if misconfigured."""
-    ma_base = (
-        os.environ.get("MA_IMAGE_BASE_URL", "http://127.0.0.1:8095").strip().rstrip("/")
-    )
-    if not ma_base.startswith(("http://", "https://")):
-        return None
-    return ma_base
-
-
-def _imageproxy_safe_params():
-    """Return only validated size/fmt query parameters to forward upstream."""
-    safe_params = {}
-    raw_size = request.args.get("size", "").strip()
-    if raw_size.isascii() and raw_size.isdigit():
-        size_val = int(raw_size)
-        if 1 <= size_val <= 2048:
-            safe_params["size"] = str(size_val)
-    raw_fmt = request.args.get("fmt", "").strip().lower()
-    if raw_fmt in _IMAGEPROXY_ALLOWED_FMTS:
-        safe_params["fmt"] = raw_fmt
-    return safe_params
-
-
-def _imageproxy_content_type(header_value):
-    """Return the allowlisted image MIME type for an upstream Content-Type."""
-    mime = (header_value or "").split(";", 1)[0].strip().lower()
-    for allowed in _IMAGEPROXY_CONTENT_TYPES:
-        if mime == allowed:
-            return allowed
-    return None
-
-
-def _imageproxy_read_body(upstream, upstream_url):
-    """Read upstream chunks up to _IMAGEPROXY_MAX_BYTES, or return None."""
-    chunks = []
-    total = 0
-    for chunk in upstream.iter_content(chunk_size=65536):
-        if not chunk:
-            continue
-        total += len(chunk)
-        if total > _IMAGEPROXY_MAX_BYTES:
-            app.logger.warning(
-                "ImageProxy response exceeded %s bytes for %s",
-                _IMAGEPROXY_MAX_BYTES,
-                upstream_url,
-            )
-            return None
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
-def _imageproxy_upstream_response(upstream, upstream_url):
-    """Convert a successful upstream connection into a validated artwork response."""
-    if upstream.status_code != 200:
-        app.logger.warning(
-            "ImageProxy upstream %s returned %s",
-            upstream_url,
-            upstream.status_code,
-        )
-        return Response(
-            "Upstream artwork unavailable",
-            status=404 if upstream.status_code == 404 else 502,
-        )
-    content_type = _imageproxy_content_type(upstream.headers.get("Content-Type", ""))
-    if content_type is None:
-        app.logger.warning(
-            "ImageProxy blocked non-image Content-Type %r from %s",
-            upstream.headers.get("Content-Type", ""),
-            upstream_url,
-        )
-        return Response("Invalid artwork content type", status=502)
-    if request.method == "HEAD":
-        body = b""
-    else:
-        body = _imageproxy_read_body(upstream, upstream_url)
-        if body is None:
-            return Response("Artwork too large", status=502)
-    return BaseResponse(
-        body,
-        status=200,
-        headers={
-            "Content-Type": content_type,
-            "Cache-Control": "public, max-age=86400",
-        },
-    )
-
-
-@app.route("/imageproxy/<image_id>", methods=["GET", "HEAD"])
-def proxy_ma_artwork(image_id):
-    """Scoped read-only artwork proxy to serve MA /imageproxy/<hex> over SKILL_HOSTNAME."""
-    if not _imageproxy_enabled() or not _IMAGEPROXY_ID_RE.fullmatch(image_id):
-        return Response("Not found", status=404)
-    ma_base = _imageproxy_ma_base()
-    if ma_base is None:
-        return Response("Image proxy misconfigured", status=502)
-
-    upstream_url = f"{ma_base}/imageproxy/{image_id}"
-    try:
-        with _imageproxy_session().get(
-            upstream_url,
-            params=_imageproxy_safe_params(),
-            timeout=5,
-            allow_redirects=False,
-            stream=True,
-        ) as upstream:
-            return _imageproxy_upstream_response(upstream, upstream_url)
-    except Exception as exc:
-        app.logger.warning("ImageProxy error fetching %s: %s", upstream_url, exc)
-        return Response("Upstream artwork fetch failed", status=502)
+# Log mount information only when running the module as the main program
+try:
+    if __name__ == "__main__":
+        app.logger.info("Mounted MA API app at /ma and Alexa API at /alexa")
+except Exception:
+    # Fallback: do not allow logging failures to crash import
+    pass
 
 
 # Global basic auth for the app (protect everything except the root Alexa skill endpoint)
@@ -320,13 +184,6 @@ def _check_app_basic_auth():
         return None  # one-time state validation; connection completes in the UI browser
     if ingress_enabled() and ui_path(request.path):
         return Response("Open this page through Home Assistant ingress", 403)
-    # Allow the scoped artwork proxy to be called without app-level auth.
-    if (
-        _imageproxy_enabled()
-        and request.method in ("GET", "HEAD")
-        and _IMAGEPROXY_PATH_RE.fullmatch(request.path)
-    ):
-        return None
     # Allow the Alexa skill POST endpoint to be called without app-level auth
     if request.path in ("/health", "/test-audio.mp3") or (
         request.path == "/" and request.method == "POST"
@@ -433,13 +290,17 @@ def _capture_incoming_intent():
 
 @app.after_request
 def _record_incoming_intent(response):
-    """Retain the request and response for status diagnostics."""
+    """Retain the request, response and simulator origin for status diagnostics."""
     if getattr(g, "_incoming_alexa_payload", None) is not None:
         try:
             logs = app.config.setdefault("INTENT_LOGS", [])
             entry = {
                 "incoming": g._incoming_alexa_payload,
                 "response_status": response.status_code,
+                "simulator": bool(
+                    request.headers.get("X-Simulator-Bypass")
+                    or request.headers.get("X-Simulator-Signature")
+                ),
                 "response_body": response.get_data(as_text=True),
                 "ts": getattr(g, "_incoming_alexa_ts", None),
             }
@@ -470,6 +331,56 @@ def shutdown_setup_children(_signum):
 
 @app.route("/", methods=["POST"])
 def invoke_skill():
+    # Allow simulator-originated requests to bypass signature/timestamp
+    # verification for local testing when the simulator provides a
+    # simulator-specific header. This creates a temporary handler with
+    # verification disabled and dispatches the request through it. For
+    # normal requests we keep the existing behavior.
+    try:
+        if request.headers.get("X-Simulator-Bypass") or request.headers.get(
+            "X-Simulator-Signature"
+        ):
+            # Simulator bypass is available only to authenticated API users.
+            try:
+                user = get_env_secret("APP_USERNAME")
+                password = get_env_secret("APP_PASSWORD")
+            except Exception:
+                # Without credentials there is nothing to authenticate
+                # against: deny instead of falling through to normal
+                # dispatch, which would skip this app-credential check.
+                app.logger.exception("Cannot read the simulator credentials")
+                return Response("Simulator authentication required", 403)
+            auth = request.authorization
+            if (
+                not user
+                or not password
+                or not auth
+                or auth.username != user
+                or auth.password != password
+            ):
+                return Response("Simulator authentication required", 403)
+            try:
+                from ask_sdk_webservice_support import verifier_constants
+                from ask_sdk_webservice_support.webservice_handler import (
+                    WebserviceSkillHandler,
+                )
+
+                content = request.data.decode(verifier_constants.CHARACTER_ENCODING)
+                handler = WebserviceSkillHandler(
+                    skill_adapter._skill,
+                    verify_signature=False,
+                    verify_timestamp=False,
+                    verifiers=[],
+                )
+                response = handler.verify_request_and_dispatch(
+                    http_request_headers=request.headers, http_request_body=content
+                )
+                return jsonify(response)
+            except Exception:
+                app.logger.exception("Simulator dispatch without verification failed")
+                # fallthrough to normal dispatch
+    except Exception:
+        pass
     return skill_adapter.dispatch_request()
 
 
@@ -517,42 +428,14 @@ def _dev_server_host():
     return os.environ.get("HOST") or "0.0.0.0"
 
 
-def _setup_procs():
-    """Setup subprocesses no longer live in-process; the manager owns cleanup."""
-    return {}
-
-
-def _serve():
+if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
     # Respect FLASK_DEBUG (1 enables debug mode) and FLASK_RELOADER (1 enables reloader)
     flask_debug = os.environ.get("FLASK_DEBUG", "0") == "1"
     use_reloader = flask_debug and os.environ.get("FLASK_RELOADER", "0") == "1"
-    reloader_options = {}
-    if use_reloader:
-        from dev_reloader import install_graceful_reloader
-
-        install_graceful_reloader()
-        reloader_options["reloader_type"] = "graceful"
-    # Stop an in-flight deployment before the signal handler re-raises it.
-    register_signal_handlers(
-        _setup_procs, on_shutdown=lambda: shutdown_setup_children(None)
+    app.run(
+        debug=flask_debug,
+        use_reloader=use_reloader,
+        host=_dev_server_host(),
+        port=port,
     )
-    try:
-        app.run(
-            debug=flask_debug,
-            use_reloader=use_reloader,
-            host=_dev_server_host(),
-            port=port,
-            **reloader_options,
-        )
-    finally:
-        # The reloader installs its own SIGTERM handler (sys.exit(0)), which
-        # bypasses the handlers above; clean up when the server exits this way.
-        try:
-            shutdown_setup_children(None)
-        except Exception:
-            pass
-
-
-if __name__ == "__main__":
-    _serve()

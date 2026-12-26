@@ -184,7 +184,7 @@ Every locale’s voice model uses the invocation name **music assistant** — th
 
 | Command                                                                    | Behavior                                                                  |
 | -------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Alexa, ask Music Assistant to play Teardrop                                | Find a song (library first) and play it                                   |
+| Alexa, ask Music Assistant to play Teardrop                                | Find a song and start a similar-song mix                                  |
 | Alexa, ask Music Assistant to play One by Metallica                        | Match the song title and artist                                           |
 | Alexa, ask Music Assistant to play songs by Linkin Park                    | Queue the artist's tracks                                                 |
 | Alexa, ask Music Assistant to play the album Hybrid Theory                 | Queue an album in order                                                   |

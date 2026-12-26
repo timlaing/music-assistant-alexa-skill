@@ -576,20 +576,22 @@ def _compute_metadata_html():
     """Compute HTML showing the current APL metadata being sent in refreshes."""
     try:
         from skill import data as skill_data
-        from skill.util import rewrite_apl_image_url
+        from skill.util import get_ma_hostname, replace_ip_in_url
 
         metadata_info = dict(skill_data.get_info())  # Create a copy
 
-        # Apply image URL rewriting for display (skill proxy first, then MA).
+        # Apply MA_HOSTNAME replacement to image URLs for display
         try:
-            if metadata_info.get("coverImageSource"):
-                metadata_info["coverImageSource"] = rewrite_apl_image_url(
-                    metadata_info["coverImageSource"]
-                )
-            if metadata_info.get("backgroundImageSource"):
-                metadata_info["backgroundImageSource"] = rewrite_apl_image_url(
-                    metadata_info["backgroundImageSource"]
-                )
+            hostname = get_ma_hostname(raise_on_http_scheme=False)
+            if hostname:
+                if metadata_info.get("coverImageSource"):
+                    metadata_info["coverImageSource"] = replace_ip_in_url(
+                        metadata_info["coverImageSource"], hostname
+                    )
+                if metadata_info.get("backgroundImageSource"):
+                    metadata_info["backgroundImageSource"] = replace_ip_in_url(
+                        metadata_info["backgroundImageSource"], hostname
+                    )
         except Exception:
             pass  # If hostname replacement fails, show original URLs
 
@@ -1028,7 +1030,7 @@ def _check_host_start(max_nodes=10):
                 {
                     "error": "connection_error",
                     "endpoint": ep,
-                    "detail": "Cannot reach check-host.net",
+                    "detail": f"Cannot reach check-host.net: {e}",
                 }
             )
         except requests.exceptions.HTTPError as e:
@@ -1037,18 +1039,12 @@ def _check_host_start(max_nodes=10):
                 {
                     "error": "http_error",
                     "endpoint": ep,
-                    "detail": "check-host.net returned an HTTP error",
+                    "detail": f"check-host.net returned HTTP {e.response.status_code}",
                 }
             )
         except Exception as e:
             _log.warning("check-host.net start failed for %s: %s", ep, e)
-            results.append(
-                {
-                    "error": "unknown",
-                    "endpoint": ep,
-                    "detail": "Unexpected error contacting check-host.net",
-                }
-            )
+            results.append({"error": "unknown", "endpoint": ep, "detail": str(e)})
     return results
 
 
@@ -1071,23 +1067,17 @@ def _check_host_result(request_id, endpoint=None):
     except requests.exceptions.Timeout:
         return {"error": "timeout", "detail": "Polling check-host.net timed out"}
     except requests.exceptions.ConnectionError as e:
-        _log.warning("check-host.net connection error: %s", e)
         return {
             "error": "connection_error",
-            "detail": "Cannot reach check-host.net",
+            "detail": f"Cannot reach check-host.net: {e}",
         }
     except requests.exceptions.HTTPError as e:
-        _log.warning("check-host.net HTTP error: %s", e)
         return {
             "error": "http_error",
-            "detail": "check-host.net returned an HTTP error",
+            "detail": f"check-host.net returned HTTP {e.response.status_code}",
         }
     except Exception as e:
-        _log.warning("check-host.net result failed: %s", e)
-        return {
-            "error": "unknown",
-            "detail": "Unexpected error contacting check-host.net",
-        }
+        return {"error": "unknown", "detail": str(e)}
 
 
 def _parse_check_host_result(raw):

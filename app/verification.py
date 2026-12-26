@@ -96,7 +96,7 @@ _TITLE_CHANNEL = "MA to Amazon channel"
 # music-assistant/server music_assistant/providers/alexa/__init__.py;
 # identical in the 2.10.7 tag and dev). Locales absent from the table fall
 # back to MA's English default — correct for en-AU/en-GB/en-IN, an upstream
-# gap for es-MX and es-US.
+# gap for es-MX.
 MA_DEFAULT_START_COMMAND = "ask music assistant to play audio"
 MA_START_COMMANDS = {
     "de-DE": "sag music assistant spiele audio",

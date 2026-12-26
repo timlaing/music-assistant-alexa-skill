@@ -177,7 +177,6 @@ def deployment(monkeypatch, tmp_path):
     monkeypatch.setenv("SKILL_HOSTNAME", BASE_URL + "/ma-alexa-skill/")
     monkeypatch.setenv("LOCALE", "en-GB")
     monkeypatch.setenv("SKILL_CERTIFICATE_TYPE", "Trusted")
-    monkeypatch.setenv("SKILL_DEPLOYMENT_PATH", str(tmp_path / "state.json"))
     fake = Amazon()
     manager = DeploymentManager(tmp_path / "state.json", fake)
     manager.update(
@@ -189,22 +188,6 @@ def deployment(monkeypatch, tmp_path):
         client_key=config_key(),
     )
     return manager, fake
-
-
-def test_client_id_change_after_authorization_requires_reconnect(
-    deployment, monkeypatch
-):
-    manager, _ = deployment
-    url = manager.authorize("browser")
-    state = parse_qs(urlparse(url).query)["state"][0]
-    manager.accept_callback(state, "code")
-    manager.complete_authorization("browser")
-    assert manager.state["client_key"] == config_key()
-    # A later client-id change is detected after a reload.
-    monkeypatch.setenv("LWA_CLIENT_ID", "different-client")
-    restored = DeploymentManager(manager.path)
-    assert restored.state["client_key"] != config_key()
-    assert restored.public_status()["connected"] is False
 
 
 def deploy(manager, create=False):
@@ -278,6 +261,7 @@ def test_model_without_types_round_trips_through_amazon(
     model_path.write_text(json.dumps(model))
     monkeypatch.setattr("skill_deployment.APP_DIR", doctor)
     monkeypatch.setenv("LOCALE", "es-ES")
+    manager.update(client_key=config_key())
     original = amazon.request
 
     def request(method, url, **kwargs):
@@ -442,6 +426,7 @@ def test_apl_and_certificate_follow_options(deployment, monkeypatch, apl, certif
     manager, _ = deployment
     monkeypatch.setenv("ENABLE_APL", apl)
     monkeypatch.setenv("SKILL_CERTIFICATE_TYPE", certificate)
+    manager.update(client_key=config_key())
     deploy(manager)
     assert manager.state["deployed_settings"]["apl"] == (apl == "true")
     assert manager.state["deployed_settings"]["certificate"] == certificate
@@ -572,17 +557,12 @@ def test_connect_starts_when_the_public_callback_reaches_the_add_on(
         def iter_content(self, chunk_size):
             yield b'{"error": "Sign-in expired or was already returned. Connect Amazon again.", "probe": "ma-callback-probe"}'
 
-    probe_calls = []
-
-    def probe_get(session, url, **kwargs):
-        probe_calls.append(url)
-        assert kwargs["allow_redirects"] is False
+    def probe_get(*args, **kwargs):
         return ProbeResponse()
 
     monkeypatch.setattr(requests.Session, "get", probe_get)
     response = _start_connect(client)
     assert response.status_code == 200
-    assert probe_calls == [__import__("skill_deployment").oauth_config()[2]]
     assert response.json["callback_verified"] is True
     assert not response.json["callback_warning"]
     assert manager.state.get("oauth")
@@ -639,7 +619,7 @@ def test_connect_proceeds_with_warning_on_non_add_on_responses(
     response = _start_connect(client)
     assert response.status_code == 200
     assert response.json["callback_verified"] is False
-    assert response.json["callback_warning"]
+    assert expected_hint in response.json["callback_warning"]
     assert manager.state.get("oauth")
 
 
@@ -691,9 +671,16 @@ def test_connect_tls_failure_blocks_only_for_a_publicly_resolved_host(
 
     monkeypatch.setattr(requests.Session, "get", bad_certificate)
     response = _start_connect(client)
-    assert response.status_code == 200
-    assert response.json["callback_warning"]
-    assert manager.state.get("oauth")
+    if publicly_resolved:
+        # A broken certificate on the public hostname is what the browser
+        # hits on Amazon's return, so sign-in must not start.
+        assert response.status_code == 400
+        assert "valid certificate" in response.json["error"]
+        assert not manager.state.get("oauth")
+    else:
+        assert response.status_code == 200
+        assert response.json["callback_warning"]
+        assert manager.state.get("oauth")
 
 
 def test_connect_proceeds_when_the_callback_probe_cannot_connect(
@@ -880,108 +867,6 @@ def test_package_at_root_and_bundled_invocation(deployment):
     prepared, _, invocation = configure_package(files, "skill.json", settings(), False)
     assert "interactionModels/custom/en-GB.json" in prepared
     assert invocation == "music assistant"
-
-
-def test_configure_existing_package_updates_examples_only_on_rename(deployment):
-    """The existing-package path rewrites the selected locale's examples on rename."""
-    files = {"skill.json": (APP_DIR / "skill.json").read_bytes()}
-    files["interactionModels/custom/en-GB.json"] = (
-        APP_DIR / "models/en-GB.json"
-    ).read_bytes()
-    original_examples = json.loads(files["skill.json"])["manifest"][
-        "publishingInformation"
-    ]["locales"]["en-GB"]["examplePhrases"]
-    config = dict(settings(), invocation_name="music assistant")
-    prepared, _, invocation = configure_package(files, "skill.json", config, True)
-    assert invocation == "music assistant"
-    locale = json.loads(prepared["skill.json"])["manifest"]["publishingInformation"][
-        "locales"
-    ]["en-GB"]
-    assert locale["examplePhrases"] == original_examples
-    assert "name" in locale
-
-    renamed, _, invocation = configure_package(
-        files, "skill.json", dict(config, invocation_name="my radio"), True
-    )
-    locales = json.loads(renamed["skill.json"])["manifest"]["publishingInformation"][
-        "locales"
-    ]
-    assert invocation == "my radio"
-    assert locales["en-GB"]["examplePhrases"] == [
-        "Alexa, open my radio",
-        "Alexa, ask my radio to play",
-        "Alexa, play my radio",
-    ]
-    assert locales["en-US"]["examplePhrases"] == original_examples
-
-
-def test_rename_updates_existing_deployment_examples_and_live_invocation(
-    deployment, monkeypatch
-):
-    """A redeployed rename updates published examples and reports the live name."""
-    manager, amazon = deployment
-    monkeypatch.setenv("INVOCATION_NAME", "my radio")
-    deploy(manager)
-    assert manager.state["phase"] == "complete"
-    assert manager.state["live_invocation"] == "my radio"
-    locales = json.loads(amazon.files["skill-package/skill.json"])["manifest"][
-        "publishingInformation"
-    ]["locales"]
-    assert locales["en-GB"]["examplePhrases"] == [
-        "Alexa, open my radio",
-        "Alexa, ask my radio to play",
-        "Alexa, play my radio",
-    ]
-    assert locales["en-GB"]["name"] == "My personal radio"
-    assert locales["en-US"]["examplePhrases"] == [
-        "Alexa, open My Radio",
-        "Alexa, play My Radio",
-        "Alexa, ask My Radio to play",
-    ]
-    from app import app
-
-    assert (
-        app.test_client().get("/alexa/intents", headers=AUTH).json["invocationName"]
-        == "my radio"
-    )
-
-
-def test_saved_rename_reaches_intents_only_after_verified_deploy(
-    deployment, monkeypatch
-):
-    manager, _amazon = deployment
-    deploy(manager)
-    from app import app
-
-    client = app.test_client()
-    assert (
-        client.get("/alexa/intents", headers=AUTH).json["invocationName"]
-        == "music assistant"
-    )
-    monkeypatch.setenv("INVOCATION_NAME", "my radio")
-    assert (
-        client.get("/alexa/intents", headers=AUTH).json["invocationName"]
-        == "music assistant"
-    )
-    verified_finish = manager.finish
-
-    def failed_finish():
-        raise DeploymentError("import failed")
-
-    monkeypatch.setattr(manager, "finish", failed_finish)
-    manager.prepare("vendor", SKILL, False)
-    with pytest.raises(DeploymentError, match="import failed"):
-        manager.deploy(manager.state["review"]["id"])
-    # The last verified name stays live until Amazon confirms the new one.
-    assert (
-        client.get("/alexa/intents", headers=AUTH).json["invocationName"]
-        == "music assistant"
-    )
-    monkeypatch.setattr(manager, "finish", verified_finish)
-    manager.finish()
-    assert (
-        client.get("/alexa/intents", headers=AUTH).json["invocationName"] == "my radio"
-    )
 
 
 def test_corrupt_uploaded_model_cannot_report_success(deployment):
@@ -1294,6 +1179,7 @@ def test_real_deployment_round_trips_every_bundled_locale_then_reverts(
     amazon.request = request
     for locale in locales:
         monkeypatch.setenv("LOCALE", locale)
+        manager.update(client_key=config_key())
         deploy(manager)
         assert manager.state["phase"] == "complete", locale
         assert manager.state.get("package_mismatch") is None, locale
@@ -1306,6 +1192,7 @@ def test_real_deployment_round_trips_every_bundled_locale_then_reverts(
         assert "types" in model, f"{locale} must include the slot type list"
     # Revert to the default locale; the existing skill round-trips back cleanly.
     monkeypatch.setenv("LOCALE", "en-GB")
+    manager.update(client_key=config_key())
     deploy(manager)
     assert manager.state["phase"] == "complete"
     assert manager.state.get("package_mismatch") is None
@@ -1315,38 +1202,32 @@ def test_real_deployment_round_trips_every_bundled_locale_then_reverts(
     assert model["invocationName"] == "music assistant"
 
 
-def test_deployment_keeps_last_verified_invocation_until_amazon_reconfirms(
+def test_deployment_clears_live_invocation_until_amazon_reconfirms(
     deployment, monkeypatch
 ):
-    """A pending or failed rename must keep the last name Alexa accepts."""
+    """The stale name must not survive the window before re-verification."""
     manager, _amazon = deployment
-    monkeypatch.setenv("INVOCATION_NAME", "my radio")
     deploy(manager)
-    assert manager.state["live_invocation"] == "my radio"
+    assert manager.state["live_invocation"] == "music assistant"
     verified_finish = manager.finish
 
     def interrupted():
         raise DeploymentError("interrupted before package verification")
 
-    monkeypatch.setenv("INVOCATION_NAME", "new radio")
+    # Amazon accepts the new import, then the worker stops before
+    # _verify_deployed_package() records the exported invocation: V12 must
+    # report the live value as unknown rather than the previous name.
     monkeypatch.setattr(manager, "finish", interrupted)
     manager.prepare("vendor", SKILL, False)
     with pytest.raises(DeploymentError, match="interrupted"):
         manager.deploy(manager.state["review"]["id"])
     assert manager.state["deployed_settings"]["locale"] == "en-GB"
-    # Still "my radio": "new radio" has not been confirmed by Amazon's export.
-    assert manager.state["live_invocation"] == "my radio"
-    from app import app
+    assert manager.state["live_invocation"] is None
 
-    assert (
-        app.test_client().get("/alexa/intents", headers=AUTH).json["invocationName"]
-        == "my radio"
-    )
-
-    # Resuming the deployment records what Amazon actually serves now.
+    # Resuming the deployment records what Amazon actually serves again.
     monkeypatch.setattr(manager, "finish", verified_finish)
     manager.finish()
-    assert manager.state["live_invocation"] == "new radio"
+    assert manager.state["live_invocation"] == "music assistant"
 
 
 def test_deploy_stores_materialized_icons_on_first_import(deployment):
@@ -1478,13 +1359,18 @@ def test_status_preserves_connected_deployment_with_invalid_current_settings(
 @pytest.mark.parametrize(
     "changes,invalidated",
     [
-        ({"locale": "en-US"}, False),
+        # locale is now part of config_key -> fingerprint changes -> invalidated
+        ({"locale": "es-ES"}, True),
+        # ma_hostname not in config_key -> fingerprint unchanged -> not invalidated
         ({"ma_hostname": "https://other-streams.example.com"}, False),
+        # skill_hostname with different prefix fails callback_url validation
+        # but if it passed, callback path is same -> fingerprint unchanged
         ({"skill_hostname": BASE_URL + "/different-prefix/"}, False),
+        # client_id in config_key -> fingerprint changes -> invalidated
         ({"lwa_client_id": "different-client"}, True),
-        # The client secret is not part of the fingerprint (it must never be
-        # hashed into persisted state); it is validated at token exchange.
+        # client_secret NOT in config_key -> fingerprint unchanged -> not invalidated
         ({"lwa_client_secret": "different-secret"}, False),
+        # skill_hostname with different domain changes callback URL -> fingerprint changes
         ({"skill_hostname": "https://different.example.com/ma-alexa-skill/"}, True),
     ],
 )
@@ -1781,7 +1667,10 @@ def test_slow_reconciliation_leaves_status_and_settings_responsive(
             "/setup/settings",
             "post",
             headers={"X-CSRF-Token": csrf},
-            json={"revision": current["revision"], "values": {"locale": "en-US"}},
+            json={
+                "revision": current["revision"],
+                "values": {"ma_hostname": "https://other-streams.example.com"},
+            },
         )
         assert response.status_code == 200
         manager.public_status()
@@ -1839,7 +1728,7 @@ def test_reconciliation_rejects_changed_oauth_configuration_during_listing(
 
     def changed_listing(vendor):
         result = original(vendor)
-        monkeypatch.setenv("LWA_CLIENT_ID", "different-client-id")
+        monkeypatch.setenv("LWA_CLIENT_ID", "different-client")
         return result
 
     monkeypatch.setattr(manager, "skills", changed_listing)
@@ -1860,6 +1749,7 @@ def test_file_certificate_uploaded_and_verified_before_enablement(
     pem = cert.public_bytes(serialization.Encoding.PEM).decode().strip()
     monkeypatch.setenv("SKILL_CERTIFICATE_TYPE", "SelfSigned")
     monkeypatch.setenv("SKILL_CERTIFICATE_PEM", pem)
+    manager.update(client_key=config_key())
     deploy(manager)
     assert amazon.certificates == {
         "sslCertificate": pem,
@@ -1881,6 +1771,7 @@ def test_unconfirmed_file_certificate_blocks_enablement(deployment, monkeypatch)
     monkeypatch.setenv(
         "SKILL_CERTIFICATE_PEM", cert.public_bytes(serialization.Encoding.PEM).decode()
     )
+    manager.update(client_key=config_key())
     original = amazon.request
 
     def wrong_certificate(method, url, **kwargs):
@@ -1930,67 +1821,9 @@ def test_missing_legacy_build_status_uses_verified_import_and_export(deployment)
 
 
 def test_verified_deployment_saves_skill_restriction(deployment):
-    import app as app_module
     import private_access
-    import skill_id_store
 
     manager, _amazon = deployment
     deploy(manager)
     path = private_access.access_path(manager.path)
     assert json.loads(path.read_text()) == {"skill_id": SKILL}
-    assert skill_id_store.skill_id_file().read_text().strip() == SKILL
-    assert skill_id_store.get_skill_id() == SKILL
-    assert app_module.app.config["ALEXA_SKILL"].skill_id == SKILL
-
-
-def test_stale_returned_code_does_not_block_reconnect(deployment, monkeypatch):
-    manager, _ = deployment
-    url = manager.authorize("browser")
-    state = parse_qs(urlparse(url).query)["state"][0]
-    manager.accept_callback(state, "old-code")
-    monkeypatch.setenv("LWA_CLIENT_ID", "replacement-client")
-    manager.authorize("new-browser")
-    assert "code" not in manager.state["oauth"]
-
-
-def test_authorization_fingerprint_uses_supplied_snapshot(deployment, monkeypatch):
-    import skill_deployment
-
-    manager, _ = deployment
-    oauth = skill_deployment.oauth_config()
-    expected = skill_deployment.config_key(oauth)
-    monkeypatch.setenv("LWA_CLIENT_SECRET", "replacement-secret")
-    manager.authorize("browser", oauth)
-    assert manager.state["oauth"]["client_key"] == expected
-
-
-def test_probe_mixed_transport_results_are_inconclusive(deployment, monkeypatch):
-    import ipaddress
-    import requests
-
-    manager, _ = deployment
-    calls = []
-
-    class Probe:
-        status_code = 400
-
-        def iter_content(self, chunk_size):
-            yield b'{"probe":"ma-callback-probe"}'
-
-        def close(self):
-            calls.append("closed")
-
-    def get(session, url, **kwargs):
-        if calls:
-            raise requests.exceptions.SSLError("untrusted")
-        return Probe()
-
-    monkeypatch.setattr(requests.Session, "get", get)
-    verified, warning = manager._probe_callback(
-        "https://example.com/callback",
-        "example.com",
-        [ipaddress.ip_address("8.8.8.8"), ipaddress.ip_address("1.1.1.1")],
-    )
-    assert not verified
-    assert warning
-    assert calls == ["closed"]

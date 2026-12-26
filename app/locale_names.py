@@ -14,7 +14,6 @@ LOCALE_NAMES = {
     "en-US": "English (US)",
     "es-ES": "Spanish (Spain)",
     "es-MX": "Spanish (Mexico)",
-    "es-US": "Spanish (US)",
     "fr-CA": "French (Canada)",
     "fr-FR": "French (France)",
     "it-IT": "Italian (Italy)",

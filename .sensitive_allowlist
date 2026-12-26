@@ -27,6 +27,8 @@ sonarcloud.io
 thanks.dev
 token.actions.githubusercontent.com
 my.home-assistant.io
+developers.home-assistant.io
+docs.github.com
 img.shields.io
 amazonalexa.com
 *.amazonalexa.com
@@ -40,4 +42,3 @@ notamazon.com
 registry.npmjs.org
 pre-commit.com
 check-host.net
-www.coderabbit.ai

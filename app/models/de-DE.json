@@ -66,16 +66,6 @@
         {
           "name": "AMAZON.NavigateHomeIntent",
           "samples": []
-        },
-        {
-          "name": "AMAZON.NextIntent",
-          "slots": [],
-          "samples": []
-        },
-        {
-          "name": "AMAZON.PreviousIntent",
-          "slots": [],
-          "samples": []
         }
       ],
       "types": []

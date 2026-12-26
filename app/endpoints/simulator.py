@@ -1,12 +1,16 @@
 import json
+import logging
+import urllib.parse
 from copy import deepcopy
 from pathlib import Path
 
+import requests
 from app_settings import get_setting
-from ask_sdk_model import RequestEnvelope
-from flask import Blueprint, Response, current_app, jsonify, render_template, request
+from flask import Blueprint, Response, jsonify, render_template, request
 from page_nav import nav_html
 
+logger = logging.getLogger(__name__)
+_SIMULATOR_ERROR = "Simulator request failed"
 simulator_bp = Blueprint("simulator_bp", __name__)
 
 
@@ -42,6 +46,10 @@ SAMPLE_PAYLOAD = {
 def simulator_index():
     page = render_template("simulator.html")
     page = page.replace("__NAV__", nav_html("simulator"))
+    # expose configured SKILL_HOSTNAME to the client for convenience
+    page = page.replace(
+        "__SKILL_HOSTNAME__", json.dumps(get_setting("SKILL_HOSTNAME", ""))
+    )
     return Response(page, mimetype="text/html")
 
 
@@ -92,6 +100,29 @@ def simulator_payload():
     return jsonify(payload)
 
 
+def _resolve_doh(hostname):
+    """Resolve hostname using DNS-over-HTTPS (Cloudflare) to bypass local /etc/hosts."""
+    try:
+        # Use Cloudflare DoH JSON endpoint
+        resp = requests.get(
+            "https://cloudflare-dns.com/dns-query",
+            params={"name": hostname, "type": "A"},
+            headers={"Accept": "application/dns-json"},
+            timeout=5,
+        )
+        if resp.ok:
+            j = resp.json()
+            answers = j.get("Answer") or []
+            for a in answers:
+                # Answer entries may contain 'data' with IP or CNAMEs
+                ip = a.get("data")
+                if ip and isinstance(ip, str):
+                    return ip
+    except Exception:
+        pass
+    return None
+
+
 def _build_payload(intent, override):
     """Return (payload, error_response); exactly one side is None."""
     if not override:
@@ -116,49 +147,120 @@ def _build_payload(intent, override):
         payload = json.loads(override) if isinstance(override, str) else override
         return payload, None
     except Exception:
-        current_app.logger.exception("Invalid override_payload JSON")
+        logger.exception("Invalid override_payload JSON")
         return None, (jsonify({"error": "invalid override_payload JSON"}), 400)
 
 
-def _set_application_ids(payload, skill_id):
-    """Point the envelope's application IDs at the skill being simulated."""
-    context = payload.get("context")
-    if not isinstance(context, dict):
-        context = {}
-        payload["context"] = context
-    system = context.get("System")
-    if not isinstance(system, dict):
-        system = {}
-        context["System"] = system
-    for holder in (system, payload.get("session")):
-        if isinstance(holder, dict):
-            application = holder.get("application")
-            if not isinstance(application, dict):
-                application = {}
-                holder["application"] = application
-            application["applicationId"] = skill_id
+def _simulator_auth():
+    """Basic-auth credentials for the local app, when configured."""
+    try:
+        from env_secrets import get_env_secret
+
+        app_user = get_env_secret("APP_USERNAME")
+        app_pass = get_env_secret("APP_PASSWORD")
+        if app_user and app_pass:
+            return (app_user, app_pass)
+    except Exception:
+        pass
+    return None
+
+
+def _resolve_target(use):
+    """Return (target_url, headers, verify, error_response).
+
+    Exactly one of the four values is meaningful: on error the first three
+    are None and error_response is the response to return unchanged.
+    """
+    headers = {"Content-Type": "application/json"}
+    if use == "hostname":
+        raw = get_setting("SKILL_HOSTNAME", "").strip()
+        if not raw:
+            return (
+                None,
+                None,
+                None,
+                (
+                    jsonify({"error": "SKILL_HOSTNAME not configured"}),
+                    400,
+                ),
+            )
+        if raw.startswith(("http://", "https://")):
+            parsed = urllib.parse.urlparse(raw)
+            scheme, host, port = parsed.scheme, parsed.hostname, parsed.port
+        else:
+            scheme, host, port = "https", raw, None
+        ip = _resolve_doh(host)
+        if not ip:
+            return (
+                None,
+                None,
+                None,
+                (
+                    jsonify({"error": "DNS resolution failed for host: " + host}),
+                    500,
+                ),
+            )
+        netloc = f"{ip}:{port}" if port else ip
+        headers["Host"] = host
+        # certificate verification is disabled because the resolved IP will
+        # not match the certificate; the Host header keeps virtual hosts working
+        return f"{scheme}://{netloc}/", headers, False, None
+    # local: post to this server's root
+    return request.host_url.rstrip("/") + "/", headers, True, None
+
+
+def _post_json(target_url, payload, headers, auth, verify):
+    """POST the payload and return the status/body response envelope."""
+    resp = requests.post(
+        target_url, json=payload, headers=headers, auth=auth, timeout=10, verify=verify
+    )
+    try:
+        body = resp.content.decode("utf-8", errors="replace")
+    except Exception:
+        body = str(resp.content)
+    return jsonify({"status_code": resp.status_code, "body": body})
+
+
+def _retry_with_hostname(use, scheme, host, payload, headers, auth):
+    """Best-effort SNI retry against the original hostname; None on failure."""
+    if use != "hostname" or not host or not scheme:
+        return None
+    try:
+        resp = requests.post(
+            f"{scheme}://{host}/",
+            json=payload,
+            headers=headers,
+            auth=auth,
+            timeout=10,
+            verify=True,
+        )
+        try:
+            body = resp.content.decode("utf-8", errors="replace")
+        except Exception:
+            body = str(resp.content)
+        return jsonify(
+            {
+                "status_code": resp.status_code,
+                "body": body,
+                "note": "retried using hostname for SNI",
+            }
+        )
+    except Exception:
+        return None
 
 
 @simulator_bp.route("/simulator/send", methods=["POST"])
 def simulator_send():
-    """Run a constructed Alexa IntentRequest against the in-app skill.
+    """Send a constructed Alexa IntentRequest to the skill and return response.
 
     Request JSON fields:
     - intent: intent name (required)
-    - override_payload: optional full request envelope (object or JSON string)
+    - use: 'local' or 'hostname' (default 'local')
     - sample: optional sample utterance (unused, kept for future)
     """
-    # Global UI authentication is optional when no credentials are configured.
-    # Invoking unsigned skill requests must still require authenticated ingress
-    # or configured UI credentials, as the old simulator bypass did.
-    from env_secrets import get_env_secret
-
-    if not request.environ.get("ma.trusted_ingress") and not (
-        get_env_secret("APP_USERNAME") and get_env_secret("APP_PASSWORD")
-    ):
-        return jsonify({"error": "Simulator authentication required"}), 403
     data = request.get_json(silent=True) or {}
     intent = data.get("intent")
+    use = data.get("use", "local")
     if not intent:
         return jsonify({"error": "missing intent"}), 400
 
@@ -166,29 +268,42 @@ def simulator_send():
     payload, error = _build_payload(intent, data.get("override_payload"))
     if error:
         return error
-    if not isinstance(payload, dict):
-        return jsonify({"error": "override_payload must be a JSON object"}), 400
 
-    # Run it in the app: the skill endpoint only takes requests signed by
-    # Amazon. This page is behind the web UI's password, like setup and /ma.
-    skill = current_app.config["ALEXA_SKILL"]
-    _set_application_ids(payload, skill.skill_id or "")
+    auth = _simulator_auth()
+    target_url, headers, verify, error = _resolve_target(use)
+    if error:
+        return error
+
+    # Provide minimal Alexa signature headers so the ask-sdk verifier doesn't
+    # immediately raise "Missing Signature/Certificate for the skill request".
+    # These are dummy values intended for local testing only; the verifier may
+    # still perform full signature validation depending on configuration.
+    headers.setdefault("Signature", "dummy-signature")
+    headers.setdefault(
+        "SignatureCertChainUrl", "https://s3.amazonaws.com/echo.api/echo-api-cert.pem"
+    )
+    # Also send simulator-specific shadow headers which the app will copy into
+    # the WSGI environ if the real headers are absent (helps when proxies or
+    # local networking strip uncommon header names).
+    headers.setdefault("X-Simulator-Signature", "dummy-signature")
+    headers.setdefault(
+        "X-Simulator-CertUrl", "https://s3.amazonaws.com/echo.api/echo-api-cert.pem"
+    )
+
     try:
-        envelope = skill.serializer.deserialize(json.dumps(payload), RequestEnvelope)
-        response = skill.invoke(request_envelope=envelope, context=None)
-        return jsonify(
-            {
-                "status_code": 200,
-                "body": json.dumps(skill.serializer.serialize(response)),
-            }
+        return _post_json(target_url, payload, headers, auth, verify)
+    except requests.exceptions.SSLError:
+        # SSL handshake failed when connecting to resolved IP. Retry by
+        # posting to the original hostname (this sets correct SNI). This
+        # is a best-effort fallback for local testing.
+        scheme = urllib.parse.urlparse(target_url).scheme
+        retried = _retry_with_hostname(
+            use, scheme, headers.get("Host"), payload, headers, auth
         )
+        if retried is not None:
+            return retried
+        logger.exception("Simulator SSL request failed")
+        return jsonify({"error": _SIMULATOR_ERROR}), 500
     except Exception:
-        current_app.logger.exception("Simulator request failed")
-        # Keep exception details in the server log: the response is shown in a
-        # web page and must not expose stack traces or internal paths.
-        return jsonify(
-            {
-                "status_code": 500,
-                "body": "Simulator request failed; check the server log for details.",
-            }
-        )
+        logger.exception(_SIMULATOR_ERROR)
+        return jsonify({"error": _SIMULATOR_ERROR}), 500

@@ -117,7 +117,7 @@ def test_stale_url_refresh_ignores_another_players_push(monkeypatch):
     shared_store.set_ma({"streamUrl": STALE_MARS, "title": "t", "playerId": "Mars"})
     sent = []
 
-    def fake_send(player, command, **_):
+    def fake_send(player, command):
         sent.append((player, command))
         # The other Echo's queue pushes during the wait window; Mars never does.
         shared_store.set_ma(
@@ -144,7 +144,7 @@ def test_stale_url_refresh_picks_up_its_own_players_fresh_push(monkeypatch):
     monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
     shared_store.set_ma({"streamUrl": STALE_MARS, "title": "t", "playerId": "Mars"})
 
-    def fake_send(player, command, **_):
+    def fake_send(player, command):
         # Venus pushes first, then Mars's own fresh URL arrives.
         shared_store.set_ma(
             {"streamUrl": FRESH_VENUS, "title": "v", "playerId": "Venus"}

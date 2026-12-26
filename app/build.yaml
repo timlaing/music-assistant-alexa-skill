@@ -1,0 +1,11 @@
+# https://developers.home-assistant.io/docs/add-ons/configuration#add-on-dockerfile
+build_from:
+  aarch64: ghcr.io/home-assistant/aarch64-base:latest
+  amd64: ghcr.io/home-assistant/amd64-base:latest
+labels:
+  org.opencontainers.image.title: "Home Assistant Add-on: Music Assistant Alexa API add-on"
+  org.opencontainers.image.description: "Music Assistant Alexa API add-on."
+  org.opencontainers.image.source: "https://github.com/timlaing/music-assistant-alexa-skill"
+  org.opencontainers.image.licenses: "Apache License 2.0"
+args:
+  TEMPIO_VERSION: "2024.11.2"

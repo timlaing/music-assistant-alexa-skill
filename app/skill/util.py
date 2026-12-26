@@ -1,13 +1,10 @@
 # -*- coding: utf-8 -*-
 import logging
-import os
-import re
 import threading
 from urllib.parse import urlsplit, urlunsplit
 
 import requests
 from app_settings import get_setting
-from urllib.parse import quote
 from ask_sdk_model.interfaces.alexa.presentation.apl import (
     ControlMediaCommand,
     ExecuteCommandsDirective,
@@ -23,11 +20,10 @@ from ask_sdk_model.interfaces.audioplayer import (
     StopDirective,
     Stream,
 )
+from ask_sdk_model.interfaces.display import Image, ImageInstance
 
 from . import data
 from .apl import add_apl
-from ask_sdk_model.interfaces.display import Image as DisplayImage
-from ask_sdk_model.interfaces.display import ImageInstance
 
 
 def apl_enabled():
@@ -71,84 +67,6 @@ def get_ma_hostname(raise_on_http_scheme=True):
         return ""
 
 
-_IMAGEPROXY_URL_RE = re.compile(
-    r"^https?://[^/]+(/imageproxy/[0-9a-fA-F]{16,128}(?:\?.*)?)$"
-)
-_HTTPS_SCHEME = "https://"
-
-
-def _image_proxy_base():
-    """Resolve the effective public skill endpoint for the /imageproxy/ route."""
-    from public_urls import public_base
-
-    try:
-        raw = (
-            str(get_setting("SKILL_HOSTNAME", "") or "")
-            .strip()
-            .strip("\"' ")
-            .rstrip("/")
-        )
-        if not raw:
-            return ""
-        if "://" in raw:
-            if not raw.startswith((_HTTPS_SCHEME, "http://")):
-                return ""
-            raw = _HTTPS_SCHEME + raw.split("://", 1)[1]
-        else:
-            raw = _HTTPS_SCHEME + raw
-        return public_base(raw)
-    except (ValueError, OSError):
-        return ""
-
-
-def _proxy_image_url(url):
-    """Return the skill-proxy URL for MA /imageproxy/<hex> artwork, else url."""
-    if not url or not isinstance(url, str):
-        return url
-    proxy_via_skill = os.environ.get("IMAGE_PROXY_VIA_SKILL", "false").lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
-    )
-    match = _IMAGEPROXY_URL_RE.match(url) if proxy_via_skill else None
-    if not match:
-        return url
-    skill_base = _image_proxy_base()
-    if not skill_base:
-        return url
-    return quote(f"{skill_base}{match.group(1)}", safe=":/%?=&")
-
-
-def rewrite_apl_image_url(url):
-    """Rewrite MA imageproxy URLs to the skill proxy (when enabled) or MA_HOSTNAME."""
-    if not url or not isinstance(url, str):
-        return url
-    proxied = _proxy_image_url(url)
-    if proxied != url:
-        return proxied
-    try:
-        ma_host = get_ma_hostname(raise_on_http_scheme=False)
-    except ValueError:
-        ma_host = ""
-    if ma_host:
-        return replace_ip_in_url(url, ma_host)
-    return quote(url, safe=":/%?=&")
-
-
-def proxy_apl_metadata(metadata):
-    """Return a copy of playback metadata with skill-proxied MA artwork URLs.
-
-    Provider-hosted artwork is deliberately left untouched so the MA hostname
-    rewrite does not hijack URLs that were never served by MA's imageproxy.
-    """
-    rewritten = dict(metadata or {})
-    for key in ("coverImageSource", "backgroundImageSource"):
-        if rewritten.get(key):
-            rewritten[key] = _proxy_image_url(rewritten[key])
-    return rewritten
-
-
 def replace_ip_in_url(url, hostname):
     from public_urls import rewrite_url
 
@@ -160,6 +78,58 @@ def audio_data():
         return data.get_info()
     except Exception:
         return
+
+
+def _normalize_artwork_url(url):
+    """Normalize a cover/artwork URL for public HTTPS, mirroring other image URLs."""
+    if not url:
+        return ""
+    try:
+        hostname = get_ma_hostname(raise_on_http_scheme=False)
+        if hostname:
+            return replace_ip_in_url(url, hostname)
+    except Exception:
+        pass
+    return url
+
+
+def _now_playing_metadata():
+    """Build an ``AudioItemMetadata`` from the current playback snapshot.
+
+    Returns ``None`` when no usable title/artist/artwork is available, so
+    callers can degrade cleanly to a plain ``AudioPlayer.Play`` directive.
+    """
+    try:
+        info = data.get_info()
+    except Exception:
+        return None
+    if not info:
+        return None
+
+    title = (info.get("primaryText") or "").strip() or None
+    subtitle = (info.get("secondaryText") or "").strip() or None
+    artwork_url = _normalize_artwork_url(info.get("coverImageSource") or "")
+
+    if not (title or subtitle or artwork_url):
+        return None
+
+    art = None
+    if artwork_url:
+        try:
+            art = Image(sources=[ImageInstance(url=artwork_url)])
+        except Exception:
+            art = None
+
+    try:
+        return AudioItemMetadata(title=title, subtitle=subtitle, art=art)
+    except Exception:
+        return None
+
+
+# Backwards/alternative names kept for compatibility with callers and tests.
+audio_item_metadata = _now_playing_metadata
+build_audio_item_metadata = _now_playing_metadata
+build_audio_metadata = _now_playing_metadata
 
 
 def push_alexa_metadata(url):
@@ -176,21 +146,21 @@ def push_alexa_metadata(url):
 
 
 def validate_stream_url(url):
-    """HEAD the stream URL, falling back to a streaming GET.
+    """HEAD the stream URL on the configured MA host; True when HTTP < 400.
 
-    Return None when the probe is skipped or the configured host redirects.
-
+    Stream URLs are pushed by Music Assistant, so only probe the host that
+    was configured for this add-on - never an arbitrary target (SSRF).
     Used by play() before sending the Play directive, and by the launch/play
     handler to detect a stale flow URL (issue #40): Music Assistant answers
     404 for it once the queue's flow session has streamed to the end.
     """
-    # Stream URLs are pushed by Music Assistant, so only probe the host that
-    # was configured for this add-on - never an arbitrary target (SSRF).
-    allowed = urlsplit(get_ma_hostname(raise_on_http_scheme=False))
+    base = get_setting("MA_HOSTNAME", "").strip()
+    if not base.startswith(("http://", "https://")):
+        logging.info("No valid MA host configured; skipping stream URL probe")
+        return None
+    allowed = urlsplit(base)
     if not allowed.hostname:
-        # Nothing to compare against: skip the probe instead of requesting an
-        # untrusted URL.
-        logging.info("No MA host configured; skipping stream URL probe")
+        logging.warning("Invalid MA host configured; skipping stream URL probe")
         return None
     try:
         parsed = urlsplit(url)
@@ -199,8 +169,8 @@ def validate_stream_url(url):
     if parsed.scheme not in ("http", "https") or parsed.hostname != allowed.hostname:
         logging.warning("Refusing to probe stream URL outside the configured MA host")
         return False
-    # Rebuild the URL on the configured host: only the path and query come
-    # from the pushed payload, so the request can never target another host.
+    # Rebuild the URL on the configured host: only path and query come from
+    # the pushed payload, so the request can never target another host.
     probe_url = urlunsplit(
         (allowed.scheme, allowed.netloc, parsed.path, parsed.query, "")
     )
@@ -218,9 +188,9 @@ def validate_stream_url(url):
         if status_code >= 400:
             logging.error("Audio URL returned HTTP %s", status_code)
             return False
-        return True if status_code < 300 else None
+        return True
     except requests.RequestException:
-        logging.warning("Audio URL probe failed")
+        logging.exception("Stream URL probe failed")
         return False
 
 
@@ -264,7 +234,7 @@ def _validated_stream_url(url, response_builder, validate=True):
         logging.info("Stream URL (validation skipped by caller): %s", url)
         return url, None
 
-    if validate_stream_url(url) is False:
+    if not validate_stream_url(url):
         response_builder.speak(
             "Sorry, I can't reach the audio file. Please check that your stream URL is internet accessible via HTTPS at the MA_HOSTNAME variable you provided."
         )
@@ -272,50 +242,6 @@ def _validated_stream_url(url, response_builder, validate=True):
         return None, response_builder.response
 
     return url, None
-
-
-def _get_metadata_info():
-    """Return the latest MA push info, falling back to audio_data()."""
-    for getter in (data.get_info, audio_data):
-        try:
-            info = getter()
-            if info:
-                return info
-        except Exception:
-            logging.debug("Could not read audio metadata from %s", getter.__name__)
-    return None
-
-
-def _build_cover_art(image_url):
-    """Build a DisplayImage from the already-normalized metadata URL, or None.
-
-    pushed_image() has already rewritten MA-hosted artwork to the public HTTPS
-    base while leaving provider-hosted artwork on its own host; rewriting it
-    again here would point provider artwork at the MA hostname.
-    """
-    if isinstance(image_url, str) and image_url.startswith("https://"):
-        return DisplayImage(sources=[ImageInstance(url=image_url)])
-    return None
-
-
-def _build_audio_metadata():
-    """Build an AudioItemMetadata from the latest MA push, or None when empty."""
-    info = _get_metadata_info()
-    if not info:
-        return None
-
-    title = info.get("primaryText") or None
-    subtitle = info.get("secondaryText") or None
-    art = _build_cover_art(info.get("coverImageSource"))
-
-    if title is None and subtitle is None and art is None:
-        return None
-
-    try:
-        return AudioItemMetadata(title=title, subtitle=subtitle, art=art)
-    except Exception:
-        logging.exception("Failed to build audio metadata")
-        return None
 
 
 def play(url, offset, text, response_builder, supports_apl=False, validate=True):
@@ -326,8 +252,7 @@ def play(url, offset, text, response_builder, supports_apl=False, validate=True)
         if error is not None:
             return error
 
-        metadata = _build_audio_metadata()
-
+        metadata = _now_playing_metadata()
         response_builder.add_directive(
             PlayDirective(
                 play_behavior=PlayBehavior.REPLACE_ALL,
@@ -346,6 +271,59 @@ def play(url, offset, text, response_builder, supports_apl=False, validate=True)
 
     if text:
         response_builder.speak(text)
+
+    try:
+        push_alexa_metadata(url)
+    except Exception:
+        logging.exception("Error while preparing Alexa API push payload")
+
+    return response_builder.response
+
+
+def play_later(url, response_builder, expected_previous_token=None):
+    """Enqueue the next stream without interrupting the one now playing.
+
+    Mirrors the upstream helper; attaches AudioItemMetadata like ``play()``.
+    """
+    try:
+        hostname = get_ma_hostname(raise_on_http_scheme=True)
+    except ValueError:
+        logging.error(
+            "MA_HOSTNAME uses an unsupported scheme (http); cannot enqueue next stream."
+        )
+        return response_builder.response
+
+    if not hostname:
+        logging.error("MA_HOSTNAME is not set; cannot enqueue next stream.")
+        return response_builder.response
+
+    url = replace_ip_in_url(url, hostname)
+
+    if not expected_previous_token:
+        logging.warning(
+            "No current playback token available; skipping enqueue of next stream."
+        )
+        return response_builder.response
+
+    if url == expected_previous_token:
+        logging.info("Next stream URL matches the current one; nothing to enqueue.")
+        return response_builder.response
+
+    metadata = _now_playing_metadata()
+    response_builder.add_directive(
+        PlayDirective(
+            play_behavior=PlayBehavior.ENQUEUE,
+            audio_item=AudioItem(
+                stream=Stream(
+                    token=url,
+                    url=url,
+                    offset_in_milliseconds=0,
+                    expected_previous_token=expected_previous_token,
+                ),
+                metadata=metadata,
+            ),
+        )
+    )
 
     try:
         push_alexa_metadata(url)
@@ -413,32 +391,31 @@ def update_apl_metadata(response_builder):
     if not apl_enabled():
         return
     try:
-        info = proxy_apl_metadata(data.get_info())
-        cover_image = info.get("coverImageSource", "")
-        background_image = info.get("backgroundImageSource", "")
+        cover_image = data.get_info().get("coverImageSource", "")
+        background_image = data.get_info().get("backgroundImageSource", "")
 
         # Build SetValue commands to update individual components
         commands = []
 
         # Update primary text (song title)
-        if info.get("primaryText"):
+        if data.get_info().get("primaryText"):
             commands.append(
                 {
                     "type": "SetValue",
                     "componentId": "Audio_PrimaryText",
                     "property": "text",
-                    "value": info["primaryText"],
+                    "value": data.get_info()["primaryText"],
                 }
             )
 
         # Update secondary text (artist/album)
-        if info.get("secondaryText"):
+        if data.get_info().get("secondaryText"):
             commands.append(
                 {
                     "type": "SetValue",
                     "componentId": "Audio_SecondaryText",
                     "property": "text",
-                    "value": info["secondaryText"],
+                    "value": data.get_info()["secondaryText"],
                 }
             )
 

@@ -23,7 +23,6 @@ DEFAULTS = {
     "ma_api_url": "",
     "ma_api_token": "",
     "enable_apl": False,
-    "invocation_name": "music assistant",
     "lwa_client_id": "",
     "lwa_client_secret": "",
     "skill_certificate_type": "Trusted",
@@ -74,8 +73,6 @@ def _normalize_setting(key, value):
         raise SettingsError("Settings must be plain text without control characters.")
     if key in SECRET_FIELDS:
         return value
-    if key == "api_username" and not value.strip():
-        raise SettingsError("Set an API username.")
     return value.strip()
 
 
@@ -172,60 +169,31 @@ def _environment(key):
         return value.lower() in ("true", "1", "yes", "on")
     if (key in SECRET_FIELDS or key == "api_username") and Path(value).is_file():
         return Path(value).read_text().strip()
-    if key == "api_username":
-        return value.strip()
     return value
-
-
-def _load_saved_settings(path):
-    """Load saved settings, backfilling defaults and rejecting invalid files."""
-    values = json.loads(path.read_text())
-    if not isinstance(values, dict):
-        raise SettingsError("Saved settings are invalid; restore your settings backup.")
-    for key in DEFAULTS:
-        if key not in values:
-            values[key] = DEFAULTS[key]
-    if set(values) == set(DEFAULTS) - {"skill_certificate_pem"}:
-        values["skill_certificate_pem"] = ""
-    if set(values) != set(DEFAULTS):
-        raise SettingsError("Saved settings are invalid; restore your settings backup.")
-    return values
-
-
-def _legacy_options(options_path):
-    """Read and validate legacy add-on options, or return None when absent."""
-    path = Path(options_path)
-    if not path.exists():
-        return None
-    options = json.loads(path.read_text())
-    if not isinstance(options, dict):
-        raise SettingsError("Legacy add-on settings are invalid.")
-    return options
-
-
-def _import_legacy_values(values, options):
-    """Copy applicable legacy option values into the settings snapshot."""
-    for key in DEFAULTS:
-        if key in options and options[key] is not None:
-            value = options[key]
-            if key == "api_username" and isinstance(value, str):
-                value = value.strip()
-            values[key] = value
 
 
 class SettingsStore:
     def __init__(self, path):
         self.path = Path(path)
-        self.values = _load_saved_settings(self.path) if self.path.exists() else None
+        self.values = None
+        if self.path.exists():
+            self.values = json.loads(self.path.read_text())
+            if isinstance(self.values, dict) and set(self.values) == set(DEFAULTS) - {
+                "skill_certificate_pem"
+            }:
+                self.values["skill_certificate_pem"] = ""
+            if not isinstance(self.values, dict) or set(self.values) != set(DEFAULTS):
+                raise SettingsError(
+                    "Saved settings are invalid; restore your settings backup."
+                )
 
     def snapshot(self):
         with _LOCK:
-            if self.values is None:
-                return {key: _environment(key) for key in DEFAULTS}
-            values = dict(self.values)
-            if isinstance(values["api_username"], str):
-                values["api_username"] = values["api_username"].strip()
-            return values
+            return (
+                dict(self.values)
+                if self.values is not None
+                else {key: _environment(key) for key in DEFAULTS}
+            )
 
     def write(self, values):
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -246,9 +214,14 @@ class SettingsStore:
             if self.values is not None:
                 return
             values = self.snapshot()
-            options = _legacy_options(options_path)
-            if options is not None:
-                _import_legacy_values(values, options)
+            path = Path(options_path)
+            if path.exists():
+                options = json.loads(path.read_text())
+                if not isinstance(options, dict):
+                    raise SettingsError("Legacy add-on settings are invalid.")
+                for key in DEFAULTS:
+                    if key in options and options[key] is not None:
+                        values[key] = options[key]
             # Never import the unused AWS region or the now-derived callback.
             if values["skill_certificate_type"] == "SelfSigned":
                 validate_certificate(values["skill_certificate_pem"])

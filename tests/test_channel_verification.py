@@ -618,13 +618,12 @@ def test_v12_invocation_states(monkeypatch):
 
     monkeypatch.setattr(verification, "_model_language", real_model_language)
 
-    # Warn: es-MX and es-US are absent from Music Assistant's table (upstream
-    # gap) and get the English fallback start command.
-    for locale in ("es-MX", "es-US"):
-        _set_locale(locale)
-        fallback = verification._v12_invocation({"live_invocation": "music assistant"})
-        assert fallback["state"] == "warning"
-        assert locale in fallback["detail"]
+    # Warn: es-MX is absent from Music Assistant's table (upstream gap) and
+    # gets the English fallback start command.
+    _set_locale("es-MX")
+    fallback = verification._v12_invocation({"live_invocation": "music assistant"})
+    assert fallback["state"] == "warning"
+    assert "es-MX" in fallback["detail"]
 
     # Unknown: no bundled voice model for the locale.
     _set_locale("xx-XX")

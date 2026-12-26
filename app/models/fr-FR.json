@@ -65,21 +65,6 @@
         },
         {
           "name": "AMAZON.StartOverIntent"
-        },
-        {
-          "name": "AMAZON.NextIntent",
-          "slots": [],
-          "samples": []
-        },
-        {
-          "name": "AMAZON.PreviousIntent",
-          "slots": [],
-          "samples": []
-        },
-        {
-          "name": "AMAZON.FallbackIntent",
-          "slots": [],
-          "samples": []
         }
       ],
       "types": []
