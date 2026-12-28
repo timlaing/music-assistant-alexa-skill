@@ -1,11 +1,9 @@
 """Music Assistant stream push and snapshot endpoints."""
 
-from urllib.parse import urlsplit
-
 import shared_store
 from app_settings import get_setting
 from flask import jsonify, request
-from public_urls import rewrite_url
+from public_urls import normalize_artwork_url, rewrite_url
 
 
 def register_routes(bp):
@@ -25,18 +23,19 @@ def stream_error(payload):
     return None
 
 
-def pushed_image(payload, raw_url, base):
-    """Artwork rewritten like the stream, unless it is hosted with its own push."""
+def pushed_image(payload, base):
+    """Normalize pushed artwork without rewriting public external hosts.
+
+    Internal/LAN and HTTP URLs (including proxy-relative paths) are published
+    on ``base``; HTTPS URLs on public provider hosts stay untouched so Alexa
+    can load radio/provider artwork directly (issue #167).
+    """
     image_url = payload.get("imageUrl")
     if not image_url:
         return image_url
     if not isinstance(image_url, str):
         raise ValueError("imageUrl must be a string")
-    # Provider artwork already hosted elsewhere must retain its own host.
-    image_base = (
-        base if urlsplit(image_url).hostname == urlsplit(raw_url).hostname else ""
-    )
-    return rewrite_url(image_url, image_base)
+    return normalize_artwork_url(image_url, base)
 
 
 def push_url():
@@ -48,7 +47,7 @@ def push_url():
     base = get_setting("MA_HOSTNAME", "").strip()
     try:
         stream_url = rewrite_url(raw_url, base)
-        image_url = pushed_image(payload, raw_url, base)
+        image_url = pushed_image(payload, base)
     except (TypeError, ValueError):
         return jsonify({"error": "Invalid streamUrl or imageUrl"}), 400
     player_id = payload.get("playerId")

@@ -576,24 +576,15 @@ def _compute_metadata_html():
     """Compute HTML showing the current APL metadata being sent in refreshes."""
     try:
         from skill import data as skill_data
-        from skill.util import get_ma_hostname, replace_ip_in_url
+        from skill.util import _normalize_artwork_url
 
         metadata_info = dict(skill_data.get_info())  # Create a copy
 
-        # Apply MA_HOSTNAME replacement to image URLs for display
-        try:
-            hostname = get_ma_hostname(raise_on_http_scheme=False)
-            if hostname:
-                if metadata_info.get("coverImageSource"):
-                    metadata_info["coverImageSource"] = replace_ip_in_url(
-                        metadata_info["coverImageSource"], hostname
-                    )
-                if metadata_info.get("backgroundImageSource"):
-                    metadata_info["backgroundImageSource"] = replace_ip_in_url(
-                        metadata_info["backgroundImageSource"], hostname
-                    )
-        except Exception:
-            pass  # If hostname replacement fails, show original URLs
+        # Show the same artwork URLs sent to Alexa: internal/HTTP URLs on
+        # MA_HOSTNAME, external HTTPS provider URLs untouched.
+        for key in ("coverImageSource", "backgroundImageSource"):
+            if metadata_info.get(key):
+                metadata_info[key] = _normalize_artwork_url(metadata_info[key])
 
         return _render_metadata_html(metadata_info)
     except Exception as e:

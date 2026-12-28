@@ -81,13 +81,19 @@ def audio_data():
 
 
 def _normalize_artwork_url(url):
-    """Normalize a cover/artwork URL for public HTTPS, mirroring other image URLs."""
+    """Normalize a cover/artwork URL for public HTTPS (issue #167).
+
+    Internal/LAN and HTTP URLs are rewritten onto ``MA_HOSTNAME``; external
+    HTTPS provider artwork keeps its own host so Alexa can load it.
+    """
     if not url:
         return ""
     try:
         hostname = get_ma_hostname(raise_on_http_scheme=False)
         if hostname:
-            return replace_ip_in_url(url, hostname)
+            from public_urls import normalize_artwork_url
+
+            return normalize_artwork_url(url, hostname)
     except Exception:
         pass
     return url
@@ -395,8 +401,10 @@ def update_apl_metadata(response_builder):
         if not info:
             return
 
-        cover_image = info.get("coverImageSource") or ""
-        background_image = info.get("backgroundImageSource") or ""
+        cover_image = _normalize_artwork_url(info.get("coverImageSource") or "")
+        background_image = _normalize_artwork_url(
+            info.get("backgroundImageSource") or ""
+        )
 
         # Build SetValue commands to update individual components
         commands = []

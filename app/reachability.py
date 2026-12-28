@@ -12,7 +12,7 @@ import urllib3.exceptions
 from app_settings import get_setting
 from flask import current_app
 from markupsafe import escape
-from public_urls import public_base, rewrite_url
+from public_urls import _LAN_ONLY_SUFFIXES, public_base, rewrite_url
 from shared_store import get_ma
 from ui_markup import row as markup_row
 
@@ -663,32 +663,6 @@ def _doh_lookup(endpoint, hostname):
                 return found, True
             _collect_doh_addresses(found, answers)
     return found, False
-
-
-# Suffixes (plus single-label names and IP literals, handled in
-# _could_have_public_view) that the public internet cannot resolve to a
-# routable address. A DoH query about such a name can never reveal a
-# split-horizon public view — it would only leak an internal hostname (or
-# address) to a public resolver (issue #49 review).
-_LAN_ONLY_SUFFIXES = (
-    ".local",  # mDNS, e.g. homeassistant.local
-    ".localdomain",
-    ".lan",
-    ".home",
-    ".home.arpa",
-    ".internal",
-    ".intranet",
-    ".private",
-    ".corp",
-    ".localhost",
-    ".homenetwork",
-    ".test",  # IANA-reserved (RFC 6761): never publicly routable
-    ".invalid",
-    ".onion",  # Tor
-    # ".example" is RFC-reserved too, but the test suite uses it as the mock
-    # public namespace (e.g. streams.example), so it is deliberately not
-    # blocked here.
-)
 
 
 def _could_have_public_view(hostname):
