@@ -336,6 +336,79 @@ def test_update_apl_metadata_builds_setvalue_commands(monkeypatch):
     assert all(command["type"] == "SetValue" for command in commands)
 
 
+def _apl_image_values(commands):
+    return {
+        (command["componentId"], command["property"]): command["value"]
+        for command in commands
+        if command["property"]
+        in ("coverImageSource", "imageSource", "backgroundImageSource")
+    }
+
+
+def test_update_apl_metadata_sets_artwork(monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    data._request_info.set(
+        {
+            "primaryText": "Song",
+            "coverImageSource": "https://x/cover.jpg",
+            "backgroundImageSource": "https://x/bg.jpg",
+        }
+    )
+    builder = _builder()
+    util.update_apl_metadata(builder)
+    commands = builder.response.directives[0].commands
+    assert _apl_image_values(commands) == {
+        ("AudioPlayerRoot", "coverImageSource"): "https://x/cover.jpg",
+        ("Audio_CoverArt", "imageSource"): "https://x/cover.jpg",
+        ("AudioPlayerRoot", "backgroundImageSource"): "https://x/bg.jpg",
+        ("AlexaBackground", "backgroundImageSource"): "https://x/bg.jpg",
+    }
+
+
+def test_update_apl_metadata_clears_absent_artwork(monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    data._request_info.set({"primaryText": "Radio station"})
+    builder = _builder()
+    util.update_apl_metadata(builder)
+    assert _directive_types(builder.response) == [
+        "Alexa.Presentation.APL.ExecuteCommands"
+    ]
+    assert _apl_image_values(builder.response.directives[0].commands) == {
+        ("AudioPlayerRoot", "coverImageSource"): "",
+        ("Audio_CoverArt", "imageSource"): "",
+        ("AudioPlayerRoot", "backgroundImageSource"): "",
+        ("AlexaBackground", "backgroundImageSource"): "",
+    }
+
+
+def test_update_apl_metadata_clears_stale_artwork_on_transition(monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    data._request_info.set(
+        {
+            "primaryText": "With artwork",
+            "coverImageSource": "https://x/cover.jpg",
+            "backgroundImageSource": "https://x/bg.jpg",
+        }
+    )
+    first = _builder()
+    util.update_apl_metadata(first)
+    assert all(
+        value
+        for value in _apl_image_values(first.response.directives[0].commands).values()
+    )
+
+    data._request_info.set({"primaryText": "Without artwork"})
+    second = _builder()
+    util.update_apl_metadata(second)
+    assert _directive_types(second.response) == [
+        "Alexa.Presentation.APL.ExecuteCommands"
+    ]
+    assert all(
+        value == ""
+        for value in _apl_image_values(second.response.directives[0].commands).values()
+    )
+
+
 def test_update_apl_metadata_without_fields_adds_no_directive(monkeypatch):
     monkeypatch.setenv("ENABLE_APL", "true")
     data._request_info.set({})

@@ -391,71 +391,69 @@ def update_apl_metadata(response_builder):
     if not apl_enabled():
         return
     try:
-        cover_image = data.get_info().get("coverImageSource", "")
-        background_image = data.get_info().get("backgroundImageSource", "")
+        info = data.get_info()
+        if not info:
+            return
+
+        cover_image = info.get("coverImageSource") or ""
+        background_image = info.get("backgroundImageSource") or ""
 
         # Build SetValue commands to update individual components
         commands = []
 
         # Update primary text (song title)
-        if data.get_info().get("primaryText"):
+        if info.get("primaryText"):
             commands.append(
                 {
                     "type": "SetValue",
                     "componentId": "Audio_PrimaryText",
                     "property": "text",
-                    "value": data.get_info()["primaryText"],
+                    "value": info["primaryText"],
                 }
             )
 
         # Update secondary text (artist/album)
-        if data.get_info().get("secondaryText"):
+        if info.get("secondaryText"):
             commands.append(
                 {
                     "type": "SetValue",
                     "componentId": "Audio_SecondaryText",
                     "property": "text",
-                    "value": data.get_info()["secondaryText"],
+                    "value": info["secondaryText"],
                 }
             )
 
-        # Update cover image and bound data so conditional rendering refreshes.
-        if cover_image:
-            commands.append(
+        # Always set cover and background values (using "" when no artwork is
+        # available) so switching to an item without artwork clears stale images
+        # left on screen by the previous item (issue #171).
+        commands.extend(
+            [
                 {
                     "type": "SetValue",
                     "componentId": "AudioPlayerRoot",
                     "property": "coverImageSource",
                     "value": cover_image,
-                }
-            )
-            commands.append(
+                },
                 {
                     "type": "SetValue",
                     "componentId": "Audio_CoverArt",
                     "property": "imageSource",
                     "value": cover_image,
-                }
-            )
-
-        # Update background image and bound data so layouts recompute.
-        if background_image:
-            commands.append(
+                },
                 {
                     "type": "SetValue",
                     "componentId": "AudioPlayerRoot",
                     "property": "backgroundImageSource",
                     "value": background_image,
-                }
-            )
-            commands.append(
+                },
                 {
                     "type": "SetValue",
                     "componentId": "AlexaBackground",
                     "property": "backgroundImageSource",
                     "value": background_image,
-                }
-            )
+                },
+            ]
+        )
 
         # Send ExecuteCommands directive if we have any commands
         if commands:
