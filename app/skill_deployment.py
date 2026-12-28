@@ -540,7 +540,7 @@ def _add_publishing_locale(locales, config, existing):
         # Adding a locale to an existing skill must keep its display name
         # instead of inheriting the template's placeholder, which would
         # give the skill another name in Amazon's nameByLocale.
-        display_name = _display_name(locales, get_setting("LOCALE", "en-US"), "name")
+        display_name = _display_name(locales, locale, "name")
         if display_name:
             entry["name"] = display_name
     locales[locale] = entry
