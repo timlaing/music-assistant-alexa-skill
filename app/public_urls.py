@@ -73,10 +73,25 @@ def _origin(parsed):
     )
 
 
-def _is_ma_stream_url(url):
-    """True only when a pushed stream URL follows one of MA's own routes."""
+def _is_ma_stream_url(url, base=""):
+    """True only when a pushed or published stream URL follows an MA route.
+
+    Both raw MA stream URLs (``/flow/...``) and URLs already published under
+    ``MA_HOSTNAME``'s mount prefix (``/music/flow/...``) are recognized, so
+    metadata refreshes still identify an MA origin from the stored stream URL.
+    """
     try:
-        path = urlsplit(url).path
+        source = urlsplit(url)
+        path = source.path
+        if base:
+            target = urlsplit(public_base(base))
+            prefix = target.path.rstrip("/")
+            if (
+                prefix
+                and _origin(source) == _origin(target)
+                and path.startswith(prefix + "/")
+            ):
+                path = path[len(prefix) :]
     except ValueError:
         return False
     return path.startswith(MA_STREAM_PREFIXES)
@@ -86,7 +101,7 @@ def _under_prefix(path, prefix):
     return path == prefix or path.startswith(prefix + "/")
 
 
-def ma_artwork_origins(ma_api_url="", ma_artwork_origin="", stream_url=""):
+def ma_artwork_origins(ma_api_url="", ma_artwork_origin="", stream_url="", base=""):
     """Identify MA-served artwork origins without guessing from hostname shapes.
 
     Returns ``(exact_origins, host_ports)``. An explicit MA artwork origin is
@@ -106,7 +121,7 @@ def ma_artwork_origins(ma_api_url="", ma_artwork_origin="", stream_url=""):
             exact_origins.add(origin)
     host_ports = {}
     candidates = (ma_api_url,)
-    if _is_ma_stream_url(stream_url):
+    if _is_ma_stream_url(stream_url, base):
         candidates += (stream_url,)
     for candidate in candidates:
         if not candidate:
@@ -181,7 +196,7 @@ def normalize_artwork_url(
     ):
         return url
     exact_origins, host_ports = ma_artwork_origins(
-        ma_api_url, ma_artwork_origin, stream_url
+        ma_api_url, ma_artwork_origin, stream_url, base
     )
     if not _is_ma_artwork(source, exact_origins, host_ports):
         return url

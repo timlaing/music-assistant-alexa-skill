@@ -81,7 +81,12 @@ def audio_data():
 
 
 def _normalize_artwork_url(url):
-    """Publish MA-served artwork on ``MA_HOSTNAME``, preserving provider URLs."""
+    """Publish MA-served artwork on ``MA_HOSTNAME``, preserving provider URLs.
+
+    Metadata refreshes only see the already-published stream URL, so set
+    ``MA_API_URL`` or ``MA_ARTWORK_ORIGIN`` to identify a LAN artwork origin
+    when MA's internal host differs from ``MA_HOSTNAME``.
+    """
     if not url:
         return ""
     try:

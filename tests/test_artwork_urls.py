@@ -181,6 +181,46 @@ def test_normalize_artwork_url_documented_proxy_port_with_radio_stream():
     )
 
 
+def test_normalize_artwork_url_recognizes_published_stream_route():
+    # APL refreshes see the already-published stream URL with the public mount
+    # prefix; its MA route still identifies the host on a shared-hostname setup.
+    published = "https://streams.example.com/music/flow/queue/song.mp3"
+    assert (
+        normalize_artwork_url(
+            "http://streams.example.com:8097/imageproxy/cover.jpg",
+            BASE,
+            stream_url=published,
+        )
+        == "https://streams.example.com/music/imageproxy/cover.jpg"
+    )
+    # An unrelated provider's /flow/ URL never contributes an MA origin.
+    assert (
+        normalize_artwork_url(
+            "http://streams.example.com:8097/imageproxy/cover.jpg",
+            BASE,
+            stream_url="https://radio.example.net:8000/flow/live.mp3",
+        )
+        == "http://streams.example.com:8097/imageproxy/cover.jpg"
+    )
+
+
+def test_audio_item_metadata_recognizes_published_stream_route(monkeypatch):
+    monkeypatch.setenv("MA_HOSTNAME", BASE)
+    monkeypatch.delenv("MA_API_URL", raising=False)
+    data._request_info.set(
+        {
+            "primaryText": "Song",
+            "audioSources": "https://streams.example.com/music/flow/queue/song.mp3",
+            "coverImageSource": "http://streams.example.com:8097/imageproxy/art.jpg",
+        }
+    )
+    metadata = util._now_playing_metadata()
+    assert (
+        metadata.art.sources[0].url
+        == "https://streams.example.com/music/imageproxy/art.jpg"
+    )
+
+
 def test_normalize_artwork_url_invalid_and_missing_base():
     with pytest.raises(ValueError):
         normalize_artwork_url("data:image/jpeg;base64,AAAA", BASE)
