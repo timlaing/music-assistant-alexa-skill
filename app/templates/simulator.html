@@ -111,7 +111,9 @@
         try{
           await loadPayload(sel.value);
           if(!resetPayload) syncPayloadLocale();
-        }catch(e){}
+        }catch(e){
+          // Keep the current payload when the intent payload cannot be loaded.
+        }
       }
     }
 

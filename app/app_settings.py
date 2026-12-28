@@ -175,6 +175,24 @@ def _environment(key):
     return value.strip() if key == "api_username" else value
 
 
+def _legacy_options(options_path):
+    path = Path(options_path)
+    if not path.exists():
+        return {}
+    options = json.loads(path.read_text())
+    if not isinstance(options, dict):
+        raise SettingsError("Legacy add-on settings are invalid.")
+    return {
+        key: (
+            options[key].strip()
+            if key == "api_username" and isinstance(options[key], str)
+            else options[key]
+        )
+        for key in DEFAULTS
+        if key in options and options[key] is not None
+    }
+
+
 class SettingsStore:
     def __init__(self, path):
         self.path = Path(path)
@@ -218,19 +236,7 @@ class SettingsStore:
             if self.values is not None:
                 return
             values = self.snapshot()
-            path = Path(options_path)
-            if path.exists():
-                options = json.loads(path.read_text())
-                if not isinstance(options, dict):
-                    raise SettingsError("Legacy add-on settings are invalid.")
-                for key in DEFAULTS:
-                    if key in options and options[key] is not None:
-                        value = options[key]
-                        values[key] = (
-                            value.strip()
-                            if key == "api_username" and isinstance(value, str)
-                            else value
-                        )
+            values.update(_legacy_options(options_path))
             # Never import the unused AWS region or the now-derived callback.
             if values["skill_certificate_type"] == "SelfSigned":
                 validate_certificate(values["skill_certificate_pem"])
