@@ -412,16 +412,16 @@ def update_apl_metadata(response_builder):
                 }
             )
 
-        # Update secondary text (artist/album)
-        if info.get("secondaryText"):
-            commands.append(
-                {
-                    "type": "SetValue",
-                    "componentId": "Audio_SecondaryText",
-                    "property": "text",
-                    "value": info["secondaryText"],
-                }
-            )
+        # Always set secondary text so an item without artist/album clears
+        # the previous item's text (issue #171 review feedback).
+        commands.append(
+            {
+                "type": "SetValue",
+                "componentId": "Audio_SecondaryText",
+                "property": "text",
+                "value": info.get("secondaryText") or "",
+            }
+        )
 
         # Always set cover and background values (using "" when no artwork is
         # available) so switching to an item without artwork clears stale images

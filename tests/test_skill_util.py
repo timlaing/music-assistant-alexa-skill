@@ -373,12 +373,19 @@ def test_update_apl_metadata_clears_absent_artwork(monkeypatch):
     assert _directive_types(builder.response) == [
         "Alexa.Presentation.APL.ExecuteCommands"
     ]
-    assert _apl_image_values(builder.response.directives[0].commands) == {
+    commands = builder.response.directives[0].commands
+    assert _apl_image_values(commands) == {
         ("AudioPlayerRoot", "coverImageSource"): "",
         ("Audio_CoverArt", "imageSource"): "",
         ("AudioPlayerRoot", "backgroundImageSource"): "",
         ("AlexaBackground", "backgroundImageSource"): "",
     }
+    assert {
+        "type": "SetValue",
+        "componentId": "Audio_SecondaryText",
+        "property": "text",
+        "value": "",
+    } in commands
 
 
 def test_update_apl_metadata_clears_stale_artwork_on_transition(monkeypatch):
@@ -386,6 +393,7 @@ def test_update_apl_metadata_clears_stale_artwork_on_transition(monkeypatch):
     data._request_info.set(
         {
             "primaryText": "With artwork",
+            "secondaryText": "Artist - Album",
             "coverImageSource": "https://x/cover.jpg",
             "backgroundImageSource": "https://x/bg.jpg",
         }
@@ -396,6 +404,12 @@ def test_update_apl_metadata_clears_stale_artwork_on_transition(monkeypatch):
         value
         for value in _apl_image_values(first.response.directives[0].commands).values()
     )
+    assert {
+        "type": "SetValue",
+        "componentId": "Audio_SecondaryText",
+        "property": "text",
+        "value": "Artist - Album",
+    } in first.response.directives[0].commands
 
     data._request_info.set({"primaryText": "Without artwork"})
     second = _builder()
@@ -407,6 +421,12 @@ def test_update_apl_metadata_clears_stale_artwork_on_transition(monkeypatch):
         value == ""
         for value in _apl_image_values(second.response.directives[0].commands).values()
     )
+    assert {
+        "type": "SetValue",
+        "componentId": "Audio_SecondaryText",
+        "property": "text",
+        "value": "",
+    } in second.response.directives[0].commands
 
 
 def test_update_apl_metadata_without_fields_adds_no_directive(monkeypatch):
