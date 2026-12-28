@@ -392,3 +392,19 @@ def test_push_url_rewrites_documented_proxy_port_with_radio_stream(client, monke
     assert (
         get_ma()["imageUrl"] == "https://streams.example.com/music/imageproxy/art.jpg"
     )
+
+
+def test_normalize_artwork_url_encoded_mount_prefix():
+    base = "https://streams.example.com/my music"
+    published = (
+        "https://streams.example.com/my%20music/flow/session/queue/item/Echo.mp3"
+    )
+    artwork = "http://streams.example.com:8097/imageproxy/art.jpg"
+    expected = "https://streams.example.com/my%20music/imageproxy/art.jpg"
+    # Published stream paths are percent-encoded while the mount prefix is raw.
+    assert normalize_artwork_url(artwork, base, stream_url=published) == expected
+    # Already-prefixed relative paths are not prefixed a second time.
+    assert normalize_artwork_url("/my%20music/imageproxy/art.jpg", base) == expected
+    assert normalize_artwork_url("/my music/imageproxy/art.jpg", base) == expected
+    # Already-published absolute artwork on the encoded prefix stays unchanged.
+    assert normalize_artwork_url(expected, base) == expected

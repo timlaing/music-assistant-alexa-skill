@@ -2,6 +2,10 @@
 
 from urllib.parse import quote, urlsplit, urlunsplit
 
+# Percent-encoding safe set shared by published paths; keeping "%" safe makes
+# encoding idempotent for paths that are already percent-encoded.
+_PATH_SAFE = "/:%@!$&'()*+,;=-._~"
+
 # Paths Music Assistant uses for its own audio streams and image proxy.
 MA_STREAM_PREFIXES = (
     "/flow/",
@@ -37,6 +41,11 @@ def public_base(value):
     return urlunsplit(("https", parsed.netloc, parsed.path.rstrip("/"), "", ""))
 
 
+def _encoded_path(path):
+    """Return a path in the same percent-encoded form as a published URL."""
+    return quote(path, safe=_PATH_SAFE)
+
+
 def rewrite_url(url, base):
     if not url:
         return url
@@ -46,18 +55,15 @@ def rewrite_url(url, base):
     if source.scheme not in ("http", "https") or not source.hostname:
         raise ValueError("Expected an HTTP or HTTPS source URL")
     target = urlsplit(public_base(base)) if base else source
-    prefix = target.path.rstrip("/") if base else ""
-    path = source.path
-    if prefix and not (
-        source.netloc == target.netloc
-        and (path == prefix or path.startswith(prefix + "/"))
-    ):
+    prefix = _encoded_path(target.path.rstrip("/")) if base else ""
+    path = _encoded_path(source.path)
+    if prefix and not (source.netloc == target.netloc and _under_prefix(path, prefix)):
         path = prefix + "/" + path.lstrip("/")
     return urlunsplit(
         (
             target.scheme,
             target.netloc,
-            quote(path, safe="/:%@!$&'()*+,;=-._~"),
+            path,
             source.query,
             source.fragment,
         )
@@ -103,10 +109,10 @@ def _is_ma_stream_url(url, base="", known_hosts=()):
     """
     try:
         source = urlsplit(url)
-        path = source.path
+        path = _encoded_path(source.path)
         target = urlsplit(public_base(base)) if base else None
         if target is not None and _origin(source) == _origin(target):
-            prefix = target.path.rstrip("/")
+            prefix = _encoded_path(target.path.rstrip("/"))
             if prefix and path.startswith(prefix + "/"):
                 path = path[len(prefix) :]
         elif known_hosts and source.hostname.lower() not in known_hosts:
@@ -117,7 +123,11 @@ def _is_ma_stream_url(url, base="", known_hosts=()):
 
 
 def _under_prefix(path, prefix):
-    return path == prefix or path.startswith(prefix + "/")
+    encoded_path = _encoded_path(path)
+    encoded_prefix = _encoded_path(prefix)
+    return encoded_path == encoded_prefix or encoded_path.startswith(
+        encoded_prefix + "/"
+    )
 
 
 def ma_artwork_origins(ma_api_url="", ma_artwork_origin="", stream_url="", base=""):
@@ -175,15 +185,15 @@ def _is_ma_artwork(source, exact_origins, host_ports):
 
 def _publish_relative_artwork(source, target):
     """Resolve an MA-relative artwork path against the public base prefix."""
-    prefix = target.path.rstrip("/")
-    path = source.path
+    prefix = _encoded_path(target.path.rstrip("/"))
+    path = _encoded_path(source.path)
     if not (prefix and _under_prefix(path, prefix)):
         path = prefix + "/" + path.lstrip("/")
     return urlunsplit(
         (
             "https",
             target.netloc,
-            quote(path, safe="/:%@!$&'()*+,;=-._~"),
+            path,
             source.query,
             source.fragment,
         )
