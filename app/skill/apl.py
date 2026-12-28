@@ -55,6 +55,7 @@ def add_apl(response_builder, start_paused=False):
             2
         ]["items"][1]["items"]
         slider_container[1]["items"][0]["item"][1]["autoplay"] = autoplay
+        slider_container[1]["items"][0]["item"][2]["autoplay"] = autoplay
         slider_container[3]["items"][1]["autoplay"] = autoplay
     except (KeyError, IndexError):
         logging.debug("Could not set transport autoplay in APL template")
@@ -62,7 +63,8 @@ def add_apl(response_builder, start_paused=False):
     # Update mainTemplate with metadata values
     try:
         main_template_item = apl_document["mainTemplate"]["items"][0]
-        duration = metadata.get("durationSeconds") or 0
+        duration = metadata.get("durationMs") or 0
+        live_stream = bool(metadata.get("liveStream"))
         main_template_item.update(
             {
                 "audioSources": metadata.get("audioSources", ""),
@@ -75,14 +77,18 @@ def add_apl(response_builder, start_paused=False):
                 "secondaryText": metadata.get("secondaryText", ""),
                 # MA's track timing (not the unbounded live stream's event.duration)
                 # drives the slider; bounded streams can fall back to event.duration.
-                "durationSeconds": duration,
-                "elapsedSeconds": metadata.get("elapsedSeconds") or 0,
+                "durationMs": duration,
+                "elapsedMs": metadata.get("elapsedMs") or 0,
                 "timingStamp": metadata.get("timingStamp") or 0,
-                "liveStream": bool(metadata.get("liveStream")),
+                "liveStream": live_stream,
                 # Live/radio has no queue to skip; play/pause stays available.
-                "audioControlType": "none" if metadata.get("liveStream") else "skip",
+                "audioControlType": "none" if live_stream else "skip",
                 "sliderType": metadata.get("sliderType")
-                or ("determinate" if duration > 0 else "indeterminate"),
+                or (
+                    "determinate"
+                    if duration > 0 or not live_stream
+                    else "indeterminate"
+                ),
             }
         )
     except (KeyError, IndexError):

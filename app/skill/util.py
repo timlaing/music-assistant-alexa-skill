@@ -400,23 +400,25 @@ def _apl_timing_commands(info):
 
     The APL document re-anchors its local progress clock in onTimeUpdate when
     timingStamp changes (a new MA push), so unchanged refreshes leave progress alone.
+    videoTotalValue is derived in the document from durationMs, liveStream and the
+    media-reported total so refreshes never clear a bounded fallback duration.
     """
-    if "durationSeconds" not in info and "elapsedSeconds" not in info:
+    if "durationMs" not in info and "elapsedMs" not in info:
         return []
-    duration = info.get("durationSeconds") or 0
-    elapsed = info.get("elapsedSeconds") or 0
+    duration = info.get("durationMs") or 0
+    elapsed = info.get("elapsedMs") or 0
     live_stream = bool(info.get("liveStream"))
     return [
         {
             "type": "SetValue",
             "componentId": "AudioPlayerRoot",
-            "property": "durationSeconds",
+            "property": "durationMs",
             "value": duration,
         },
         {
             "type": "SetValue",
             "componentId": "AudioPlayerRoot",
-            "property": "elapsedSeconds",
+            "property": "elapsedMs",
             "value": elapsed,
         },
         {
@@ -434,14 +436,14 @@ def _apl_timing_commands(info):
         {
             "type": "SetValue",
             "componentId": "AudioPlayerRoot",
-            "property": "sliderType",
-            "value": data._slider_type(live_stream, duration),
+            "property": "audioControlType",
+            "value": "none" if live_stream else info.get("audioControlType") or "skip",
         },
         {
             "type": "SetValue",
-            "componentId": "AudioPlayerState",
-            "property": "videoTotalValue",
-            "value": duration,
+            "componentId": "AudioPlayerRoot",
+            "property": "sliderType",
+            "value": data._slider_type(live_stream, duration),
         },
     ]
 

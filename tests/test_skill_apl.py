@@ -61,8 +61,8 @@ def test_add_apl_start_paused_disables_autoplay():
     containers = directive.document["layouts"]["AudioPlayer"]["item"][0]["items"][2][
         "items"
     ][1]["items"]
-    transport = containers[1]["items"][0]["item"][1]
-    assert transport["autoplay"] is False
+    assert containers[1]["items"][0]["item"][1]["autoplay"] is False
+    assert containers[1]["items"][0]["item"][2]["autoplay"] is False
     assert containers[3]["items"][1]["autoplay"] is False
 
 

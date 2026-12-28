@@ -8,9 +8,10 @@ from skill import apl, data, util
 from test_live_page_contract import STREAM, _apl_event
 from test_playback import AUTH, invoke
 
+BOUNDED_FALLBACK_WHEN = "${!liveStream && durationMs <= 0}"
 EXPECTED_PROGRESS = (
-    "${event.paused ? videoProgressValue : (durationSeconds > 0 ? "
-    "Math.min(durationSeconds, Math.max(0, progressAnchor + (utcTime - anchorTime) / 1000)) "
+    "${event.paused ? videoProgressValue : (durationMs > 0 ? "
+    "Math.min(durationMs, Math.max(0, progressAnchor + (utcTime - anchorTime))) "
     ": (liveStream ? 0 : event.currentTime))}"
 )
 
@@ -23,6 +24,12 @@ def _video(document):
     return document["layouts"]["AudioPlayer"]["item"][0]["items"][2]["items"][1][
         "items"
     ][0]
+
+
+def _containers(document):
+    return document["layouts"]["AudioPlayer"]["item"][0]["items"][2]["items"][1][
+        "items"
+    ]
 
 
 def _bind(document):
@@ -103,18 +110,18 @@ def test_push_url_ignores_unusable_timing(client, timing, expected):
 @pytest.mark.parametrize(
     ("payload", "duration", "elapsed"),
     [
-        ({"durationMs": 395000, "elapsedMs": 22000}, 395.0, 22.0),
-        ({"durationMs": 395000, "elapsedMs": 500000}, 395.0, 395.0),
-        ({"durationMs": 395000}, 395.0, 0.0),
-        ({"elapsedMs": 22000}, 0.0, 22.0),
-        ({}, 0.0, 0.0),
-        ({"durationMs": -100, "elapsedMs": -100}, 0.0, 0.0),
+        ({"durationMs": 395000, "elapsedMs": 22000}, 395000, 22000),
+        ({"durationMs": 395000, "elapsedMs": 500000}, 395000, 395000),
+        ({"durationMs": 395000}, 395000, 0),
+        ({"elapsedMs": 22000}, 0, 22000),
+        ({}, 0, 0),
+        ({"durationMs": -100, "elapsedMs": -100}, 0, 0),
     ],
 )
-def test_metadata_converts_and_clamps_timing(payload, duration, elapsed):
+def test_metadata_keeps_milliseconds_and_clamps_timing(payload, duration, elapsed):
     info = data._metadata(payload)
-    assert info["durationSeconds"] == duration
-    assert info["elapsedSeconds"] == elapsed
+    assert info["durationMs"] == duration
+    assert info["elapsedMs"] == elapsed
 
 
 def test_add_apl_drives_slider_from_track_timing():
@@ -128,27 +135,28 @@ def test_add_apl_drives_slider_from_track_timing():
     )
     builder = ResponseFactory()
     apl.add_apl(builder)
-    item = _directive(builder).document["mainTemplate"]["items"][0]
-    assert item["durationSeconds"] == 395.0
-    assert item["elapsedSeconds"] == 22.0
+    document = _directive(builder).document
+    item = document["mainTemplate"]["items"][0]
+    assert item["durationMs"] == 395000
+    assert item["elapsedMs"] == 22000
     assert item["timingStamp"] == shared_store.get_ma()["version"]
     assert item["sliderType"] == "determinate"
 
-    document = _directive(builder).document
     binds = _bind(document)
-    assert binds["videoTotalValue"] == "${durationSeconds}"
-    assert binds["videoProgressValue"] == "${elapsedSeconds}"
-    assert binds["progressAnchor"] == "${elapsedSeconds}"
+    assert binds["videoProgressValue"] == "${elapsedMs}"
+    assert binds["progressAnchor"] == "${elapsedMs}"
     assert binds["anchorTime"] == "${utcTime}"
     assert binds["lastTimingStamp"] == "${timingStamp}"
+    assert binds["mediaTotalMs"] == 0
+    assert binds["videoTotalValue"] == (
+        "${durationMs > 0 ? durationMs : (liveStream ? 0 : mediaTotalMs)}"
+    )
 
     video = _video(document)
     fallbacks = list(_duration_fallbacks(video))
     assert fallbacks
-    assert all(
-        command["when"] == "${!liveStream && durationSeconds <= 0}"
-        for command in fallbacks
-    )
+    assert all(command["when"] == BOUNDED_FALLBACK_WHEN for command in fallbacks)
+    assert all(command["property"] == "mediaTotalMs" for command in fallbacks)
     assert video["onTimeUpdate"][0]["value"].startswith("${event.currentTime}|")
     assert video["onTimeUpdate"][-1]["value"] == EXPECTED_PROGRESS
     reanchor = [
@@ -159,12 +167,11 @@ def test_add_apl_drives_slider_from_track_timing():
     assert {command["property"] for command in reanchor} == {
         "progressAnchor",
         "anchorTime",
+        "mediaTotalMs",
         "lastTimingStamp",
     }
 
-    slider = document["layouts"]["AudioPlayer"]["item"][0]["items"][2]["items"][1][
-        "items"
-    ][1]["items"][0]["item"][0]
+    slider = _containers(document)[1]["items"][0]["item"][0]
     assert slider["type"] == "AlexaSlider"
     assert slider["progressValue"] == "${videoProgressValue}"
     assert slider["totalValue"] == "${videoTotalValue}"
@@ -180,15 +187,12 @@ def test_add_apl_degrades_to_indeterminate_without_duration(timing):
     apl.add_apl(builder)
     document = _directive(builder).document
     item = document["mainTemplate"]["items"][0]
-    assert item["durationSeconds"] == 0
+    assert item["durationMs"] == 0
     assert item["sliderType"] == "indeterminate"
     # event.duration is only read behind the bounded-stream guard.
     fallbacks = list(_duration_fallbacks(document))
     assert fallbacks
-    assert all(
-        command["when"] == "${!liveStream && durationSeconds <= 0}"
-        for command in fallbacks
-    )
+    assert all(command["when"] == BOUNDED_FALLBACK_WHEN for command in fallbacks)
 
 
 def test_update_apl_metadata_refreshes_timing_without_resetting_progress(monkeypatch):
@@ -205,22 +209,19 @@ def test_update_apl_metadata_refreshes_timing_without_resetting_progress(monkeyp
     builder = ResponseFactory()
     util.update_apl_metadata(builder)
     commands = _commands(builder)
-    assert _property(commands, "AudioPlayerRoot", "durationSeconds") == 395.0
-    assert _property(commands, "AudioPlayerRoot", "elapsedSeconds") == 22.0
+    assert _property(commands, "AudioPlayerRoot", "durationMs") == 395000
+    assert _property(commands, "AudioPlayerRoot", "elapsedMs") == 22000
     assert (
         _property(commands, "AudioPlayerRoot", "timingStamp")
         == shared_store.get_ma()["version"]
     )
     assert _property(commands, "AudioPlayerRoot", "sliderType") == "determinate"
-    assert _property(commands, "AudioPlayerState", "videoTotalValue") == 395.0
-    # The local progress clock is re-anchored by the APL document only when
-    # timingStamp changes; an ordinary refresh must not drag progress backwards.
+    # videoTotalValue stays bound to the document so a bounded media-reported
+    # total survives refreshes while paused.
     assert not [
         command
         for command in commands
         if command.get("componentId") == "AudioPlayerState"
-        and command.get("property")
-        in {"videoProgressValue", "progressAnchor", "anchorTime"}
     ]
 
 
@@ -228,8 +229,8 @@ def test_update_apl_metadata_degrades_when_duration_disappears(monkeypatch):
     monkeypatch.setenv("ENABLE_APL", "true")
     data._request_info.set(
         {
-            "durationSeconds": 0,
-            "elapsedSeconds": 0,
+            "durationMs": 0,
+            "elapsedMs": 0,
             "timingStamp": 9,
             "liveStream": True,
             "primaryText": "Live radio",
@@ -239,7 +240,7 @@ def test_update_apl_metadata_degrades_when_duration_disappears(monkeypatch):
     util.update_apl_metadata(builder)
     commands = _commands(builder)
     assert _property(commands, "AudioPlayerRoot", "sliderType") == "indeterminate"
-    assert _property(commands, "AudioPlayerState", "videoTotalValue") == 0
+    assert _property(commands, "AudioPlayerRoot", "audioControlType") == "none"
 
 
 def test_metadata_refresh_delivers_new_track_timing(client, monkeypatch):
@@ -268,10 +269,10 @@ def test_metadata_refresh_delivers_new_track_timing(client, monkeypatch):
         for directive in response.get("directives", [])
         for command in directive.get("commands", [])
     ]
-    assert _property(commands, "AudioPlayerRoot", "durationSeconds") == 210.0
-    assert _property(commands, "AudioPlayerRoot", "elapsedSeconds") == 3.0
+    assert _property(commands, "AudioPlayerRoot", "durationMs") == 210000
+    assert _property(commands, "AudioPlayerRoot", "elapsedMs") == 3000
     assert _property(commands, "AudioPlayerRoot", "sliderType") == "determinate"
-    assert _property(commands, "AudioPlayerState", "videoTotalValue") == 210.0
+    assert _property(commands, "AudioPlayerRoot", "audioControlType") == "none"
 
 
 @pytest.mark.parametrize(
@@ -318,23 +319,19 @@ def test_live_stream_with_ma_timing_shows_track_duration_without_seek():
     assert item["liveStream"] is True
     assert item["sliderType"] == "determinate"
     assert item["audioControlType"] == "none"
-    assert item["durationSeconds"] == 395.0
-    slider = document["layouts"]["AudioPlayer"]["item"][0]["items"][2]["items"][1][
-        "items"
-    ][1]["items"][0]["item"][0]
+    assert item["durationMs"] == 395000
+    slider = _containers(document)[1]["items"][0]["item"][0]
     assert [command["when"] for command in slider["onUpCommand"]] == [
         "${!liveStream}"
     ] * 3
     assert slider["onUpCommand"][0]["command"] == "seek"
-    # event.duration must never feed videoTotalValue on unbounded streams.
     bounded_fallbacks = [
         command
         for command in _video(document)["onTimeUpdate"]
         if command.get("value") == "${event.duration}"
     ]
     assert all(
-        command["when"] == "${!liveStream && durationSeconds <= 0}"
-        for command in bounded_fallbacks
+        command["when"] == BOUNDED_FALLBACK_WHEN for command in bounded_fallbacks
     )
 
 
@@ -342,8 +339,8 @@ def test_update_apl_metadata_tracks_live_stream_switch(monkeypatch):
     monkeypatch.setenv("ENABLE_APL", "true")
     data._request_info.set(
         {
-            "durationSeconds": 0,
-            "elapsedSeconds": 0,
+            "durationMs": 395000,
+            "elapsedMs": 0,
             "timingStamp": 5,
             "liveStream": False,
         }
@@ -352,12 +349,14 @@ def test_update_apl_metadata_tracks_live_stream_switch(monkeypatch):
     util.update_apl_metadata(builder)
     commands = _commands(builder)
     assert _property(commands, "AudioPlayerRoot", "liveStream") is False
+    assert _property(commands, "AudioPlayerRoot", "audioControlType") == "skip"
     assert _property(commands, "AudioPlayerRoot", "sliderType") == "determinate"
 
+    # A live track with MA timing stays determinate but must lose prev/next.
     data._request_info.set(
         {
-            "durationSeconds": 0,
-            "elapsedSeconds": 0,
+            "durationMs": 210000,
+            "elapsedMs": 0,
             "timingStamp": 6,
             "liveStream": True,
         }
@@ -366,6 +365,17 @@ def test_update_apl_metadata_tracks_live_stream_switch(monkeypatch):
     util.update_apl_metadata(builder)
     commands = _commands(builder)
     assert _property(commands, "AudioPlayerRoot", "liveStream") is True
+    assert _property(commands, "AudioPlayerRoot", "audioControlType") == "none"
+    assert _property(commands, "AudioPlayerRoot", "sliderType") == "determinate"
+
+    # Without MA duration on a live stream, degrade to indeterminate.
+    data._request_info.set(
+        {"durationMs": 0, "elapsedMs": 0, "timingStamp": 7, "liveStream": True}
+    )
+    builder = ResponseFactory()
+    util.update_apl_metadata(builder)
+    commands = _commands(builder)
+    assert _property(commands, "AudioPlayerRoot", "audioControlType") == "none"
     assert _property(commands, "AudioPlayerRoot", "sliderType") == "indeterminate"
 
 
@@ -374,13 +384,14 @@ def test_indeterminate_branch_keeps_play_pause_without_prev_next():
     builder = ResponseFactory()
     apl.add_apl(builder)
     document = _directive(builder).document
-    containers = document["layouts"]["AudioPlayer"]["item"][0]["items"][2]["items"][1][
-        "items"
-    ]
-    determinate_controls = containers[1]["items"][0]["item"][1]
+    containers = _containers(document)
+    bounded_controls = containers[1]["items"][0]["item"][1]
+    live_controls = containers[1]["items"][0]["item"][2]
     indeterminate_controls = containers[3]["items"][1]
-    assert determinate_controls["type"] == "AlexaTransportControls"
-    assert determinate_controls["secondaryControls"] == "${audioControlType}"
+    assert bounded_controls["when"] == "${!liveStream}"
+    assert bounded_controls["secondaryControls"] == "${audioControlType}"
+    assert live_controls["when"] == "${liveStream}"
+    assert live_controls["secondaryControls"] == "none"
     assert indeterminate_controls["type"] == "AlexaTransportControls"
     assert indeterminate_controls["secondaryControls"] == "none"
     assert (

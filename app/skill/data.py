@@ -59,13 +59,13 @@ def _slider_type(live_stream, duration):
     return "determinate" if duration > 0 or not live_stream else "indeterminate"
 
 
-def _seconds(value):
-    """Convert MA's millisecond timing to APL seconds, defaulting to 0."""
+def _milliseconds(value):
+    """Return a finite, positive millisecond duration, or 0 when unknown."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return 0.0
+        return 0
     if not math.isfinite(value) or value <= 0:
-        return 0.0
-    return value / 1000.0
+        return 0
+    return int(value)
 
 
 def _metadata(payload):
@@ -75,8 +75,9 @@ def _metadata(payload):
     )
     image = payload.get("imageUrl") or ""
     url = re.sub(r"(?i)\.flac(?=$|\?)", ".mp3", payload.get("streamUrl") or "")
-    duration = _seconds(payload.get("durationMs"))
-    elapsed = _seconds(payload.get("elapsedMs"))
+    # AlexaSlider and the Video component both work in milliseconds.
+    duration = _milliseconds(payload.get("durationMs"))
+    elapsed = _milliseconds(payload.get("elapsedMs"))
     if duration:
         elapsed = min(elapsed, duration)
     version = payload.get("version")
@@ -92,8 +93,8 @@ def _metadata(payload):
         "secondaryText": secondary,
         # MA pushes the current track's timing on play and on track changes;
         # the APL screen advances elapsed time locally between updates.
-        "durationSeconds": duration,
-        "elapsedSeconds": elapsed,
+        "durationMs": duration,
+        "elapsedMs": elapsed,
         "timingStamp": version
         if isinstance(version, int) and not isinstance(version, bool)
         else 0,

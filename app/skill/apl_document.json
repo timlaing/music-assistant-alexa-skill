@@ -61,14 +61,14 @@
           "default": "indeterminate"
         },
         {
-          "name": "durationSeconds",
-          "description": "Current Music Assistant track duration in seconds; 0 when unknown.",
+          "name": "durationMs",
+          "description": "Current Music Assistant track duration in milliseconds; 0 when unknown.",
           "type": "number",
           "default": 0
         },
         {
-          "name": "elapsedSeconds",
-          "description": "Current Music Assistant track position in seconds; 0 when unknown.",
+          "name": "elapsedMs",
+          "description": "Current Music Assistant track position in milliseconds; 0 when unknown.",
           "type": "number",
           "default": 0
         },
@@ -105,17 +105,22 @@
             {
               "name": "videoProgressValue",
               "type": "number",
-              "value": "${elapsedSeconds}"
+              "value": "${elapsedMs}"
+            },
+            {
+              "name": "mediaTotalMs",
+              "type": "number",
+              "value": 0
             },
             {
               "name": "videoTotalValue",
               "type": "number",
-              "value": "${durationSeconds}"
+              "value": "${durationMs > 0 ? durationMs : (liveStream ? 0 : mediaTotalMs)}"
             },
             {
               "name": "progressAnchor",
               "type": "number",
-              "value": "${elapsedSeconds}"
+              "value": "${elapsedMs}"
             },
             {
               "name": "anchorTime",
@@ -285,8 +290,8 @@
                         },
                         {
                           "type": "SetValue",
-                          "when": "${!liveStream && durationSeconds <= 0}",
-                          "property": "videoTotalValue",
+                          "when": "${!liveStream && durationMs <= 0}",
+                          "property": "mediaTotalMs",
                           "value": "${event.duration}"
                         }
                       ],
@@ -319,7 +324,7 @@
                           "type": "SetValue",
                           "property": "progressAnchor",
                           "when": "${timingStamp != lastTimingStamp}",
-                          "value": "${elapsedSeconds}"
+                          "value": "${elapsedMs}"
                         },
                         {
                           "type": "SetValue",
@@ -329,20 +334,26 @@
                         },
                         {
                           "type": "SetValue",
+                          "property": "mediaTotalMs",
+                          "when": "${timingStamp != lastTimingStamp}",
+                          "value": 0
+                        },
+                        {
+                          "type": "SetValue",
                           "property": "lastTimingStamp",
                           "when": "${timingStamp != lastTimingStamp}",
                           "value": "${timingStamp}"
                         },
                         {
                           "type": "SetValue",
-                          "when": "${!liveStream && durationSeconds <= 0}",
-                          "property": "videoTotalValue",
+                          "when": "${!liveStream && durationMs <= 0}",
+                          "property": "mediaTotalMs",
                           "value": "${event.duration}"
                         },
                         {
                           "type": "SetValue",
                           "property": "videoProgressValue",
-                          "value": "${event.paused ? videoProgressValue : (durationSeconds > 0 ? Math.min(durationSeconds, Math.max(0, progressAnchor + (utcTime - anchorTime) / 1000)) : (liveStream ? 0 : event.currentTime))}"
+                          "value": "${event.paused ? videoProgressValue : (durationMs > 0 ? Math.min(durationMs, Math.max(0, progressAnchor + (utcTime - anchorTime))) : (liveStream ? 0 : event.currentTime))}"
                         }
                       ],
                       "onTrackFail": [
@@ -351,6 +362,11 @@
                           "componentId": "AudioPlayerRoot",
                           "property": "sliderType",
                           "value": "indeterminate"
+                        },
+                        {
+                          "type": "SetValue",
+                          "property": "mediaTotalMs",
+                          "value": 0
                         },
                         {
                           "type": "SetValue",
@@ -424,11 +440,22 @@
                             },
                             {
                               "type": "AlexaTransportControls",
+                              "when": "${!liveStream}",
                               "mediaComponentId": "videoPlayer",
                               "playPauseToggleButtonId": "playPauseToggleButtonId",
                               "primaryControlSize": "@primaryControlSize",
                               "secondaryControls": "${audioControlType}",
                               "secondaryControlSize": "@secondaryControlSize",
+                              "autoplay": true,
+                              "theme": "${viewport.theme}"
+                            },
+                            {
+                              "type": "AlexaTransportControls",
+                              "when": "${liveStream}",
+                              "mediaComponentId": "videoPlayer",
+                              "playPauseToggleButtonId": "playPauseToggleButtonId",
+                              "primaryControlSize": "@primaryControlSize",
+                              "secondaryControls": "none",
                               "autoplay": true,
                               "theme": "${viewport.theme}"
                             }
@@ -494,8 +521,8 @@
         "headerSubtitle": "${headerSubtitle}",
         "primaryText": "${primaryText}",
         "secondaryText": "${secondaryText}",
-        "durationSeconds": 0,
-        "elapsedSeconds": 0,
+        "durationMs": 0,
+        "elapsedMs": 0,
         "timingStamp": 0,
         "liveStream": false,
         "audioControlType": "skip",
