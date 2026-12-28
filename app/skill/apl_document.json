@@ -119,8 +119,10 @@
             {
               "type": "AlexaBackground",
               "id": "AlexaBackground",
-              "description": "Main backgroud",
-              "backgroundImageSource": "${backgroundImageSource}"
+              "description": "Main background with blur and scrim for text contrast",
+              "backgroundImageSource": "${backgroundImageSource}",
+              "backgroundBlur": true,
+              "colorOverlay": true
             },
             {
               "type": "AlexaHeader",

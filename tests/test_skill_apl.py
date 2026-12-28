@@ -80,3 +80,61 @@ def test_add_apl_survives_unexpected_template_shape(monkeypatch):
 def test_get_metadata_uses_request_snapshot():
     shared_store.set_ma({"streamUrl": "https://x/song.mp3", "title": "Snap"})
     assert apl._get_metadata()["primaryText"] == "Snap"
+
+
+def test_apl_background_softens_artwork_for_text_contrast():
+    shared_store.set_ma(
+        {
+            "streamUrl": "https://streams.example.com/music/song.mp3",
+            "title": "Song",
+            "imageUrl": "https://cdn.example.com/bright-cover.jpg",
+        }
+    )
+    builder = ResponseFactory()
+    apl.add_apl(builder)
+    backgrounds = [
+        component
+        for component in _directive(builder).document["layouts"]["AudioPlayer"]["item"][
+            0
+        ]["items"]
+        if component.get("id") == "AlexaBackground"
+    ]
+    assert len(backgrounds) == 1
+    assert backgrounds[0]["backgroundImageSource"] == "${backgroundImageSource}"
+    assert backgrounds[0]["backgroundBlur"] is True
+    assert backgrounds[0]["colorOverlay"] is True
+
+
+def test_background_refresh_keeps_blur_and_scrim(monkeypatch):
+    from skill import util
+
+    monkeypatch.setenv("ENABLE_APL", "true")
+    from skill import data
+
+    data._request_info.set(
+        {
+            "primaryText": "Song",
+            "backgroundImageSource": "https://cdn.example.com/new-bg.jpg",
+        }
+    )
+    builder = ResponseFactory()
+    util.update_apl_metadata(builder)
+    commands = builder.response.directives[0].commands
+    background_commands = [
+        command
+        for command in commands
+        if command.get("componentId") == "AlexaBackground"
+    ]
+    assert background_commands == [
+        {
+            "type": "SetValue",
+            "componentId": "AlexaBackground",
+            "property": "backgroundImageSource",
+            "value": "https://cdn.example.com/new-bg.jpg",
+        }
+    ]
+    # Refresh only sets the image source; blur and scrim stay on the layout.
+    assert not any(
+        command.get("property") in ("backgroundBlur", "colorOverlay")
+        for command in commands
+    )
