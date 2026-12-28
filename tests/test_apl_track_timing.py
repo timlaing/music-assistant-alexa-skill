@@ -281,7 +281,7 @@ def test_metadata_refresh_delivers_new_track_timing(client, monkeypatch):
         ("https://ma/source/session/source/Echo.mp3", True, "indeterminate"),
         ("https://ma/pluginsource/session/source/Echo.mp3", True, "indeterminate"),
         ("https://ma/announcement/session/Echo.mp3", True, "indeterminate"),
-        ("https://ma/single/session/queue/item/Echo.mp3", False, "determinate"),
+        ("https://ma/single/session/queue/item/Echo.mp3", True, "indeterminate"),
         ("https://cdn.example.com/song.mp3", False, "determinate"),
     ],
 )
@@ -289,6 +289,17 @@ def test_stream_classification_without_ma_timing(url, live, slider_type):
     info = data._metadata({"streamUrl": url})
     assert info["liveStream"] is live
     assert info["sliderType"] == slider_type
+
+
+def test_bounded_single_with_track_timing_allows_seek():
+    info = data._metadata(
+        {
+            "streamUrl": "https://ma/single/session/queue/item/Echo.mp3",
+            "durationMs": 395000,
+        }
+    )
+    assert info["liveStream"] is False
+    assert info["sliderType"] == "determinate"
 
 
 def test_live_stream_with_ma_timing_shows_track_duration_without_seek():
@@ -355,3 +366,23 @@ def test_update_apl_metadata_tracks_live_stream_switch(monkeypatch):
     commands = _commands(builder)
     assert _property(commands, "AudioPlayerRoot", "liveStream") is True
     assert _property(commands, "AudioPlayerRoot", "sliderType") == "indeterminate"
+
+
+def test_indeterminate_branch_keeps_play_pause_without_prev_next():
+    shared_store.set_ma({"streamUrl": STREAM, "title": "Radio"})
+    builder = ResponseFactory()
+    apl.add_apl(builder)
+    document = _directive(builder).document
+    containers = document["layouts"]["AudioPlayer"]["item"][0]["items"][2]["items"][1][
+        "items"
+    ]
+    determinate_controls = containers[1]["items"][0]["item"][1]
+    indeterminate_controls = containers[3]["items"][1]
+    assert determinate_controls["type"] == "AlexaTransportControls"
+    assert determinate_controls["secondaryControls"] == "${audioControlType}"
+    assert indeterminate_controls["type"] == "AlexaTransportControls"
+    assert indeterminate_controls["secondaryControls"] == "none"
+    assert (
+        indeterminate_controls["playPauseToggleButtonId"] == "playPauseToggleButtonId"
+    )
+    assert containers[3]["items"][0]["progressBarType"] == "indeterminate"

@@ -44,9 +44,14 @@ _request_info = ContextVar("playback_metadata", default=None)
 LIVE_STREAM_SEGMENTS = ("/flow/", "/source/", "/pluginsource/", "/announcement/")
 
 
-def _is_live_stream(url):
+def _is_live_stream(url, duration=0):
     path = urlsplit(url or "").path.lower()
-    return any(segment in path for segment in LIVE_STREAM_SEGMENTS)
+    if any(segment in path for segment in LIVE_STREAM_SEGMENTS):
+        return True
+    # MA serves both bounded track files and unbounded radio on /single/;
+    # without a track duration from MA, treat it as live to avoid ExoPlayer's
+    # bogus multi-hour duration from the 0xFFFFFFFF WAV header.
+    return "/single/" in path and duration <= 0
 
 
 def _slider_type(live_stream, duration):
@@ -75,7 +80,7 @@ def _metadata(payload):
     if duration:
         elapsed = min(elapsed, duration)
     version = payload.get("version")
-    live_stream = _is_live_stream(url)
+    live_stream = _is_live_stream(url, duration)
     return {
         "audioSources": url,
         "backgroundImageSource": image,

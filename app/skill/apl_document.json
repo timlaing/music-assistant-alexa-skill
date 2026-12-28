@@ -450,14 +450,24 @@
                       "when": "${sliderType == 'indeterminate'}",
                       "type": "Container",
                       "width": "100%",
-                      "height": "@sliderIndeterminateHeight",
                       "alignItems": "center",
                       "justifyContent": "end",
-                      "item": [
+                      "items": [
                         {
                           "type": "AlexaProgressBar",
                           "progressBarType": "indeterminate",
+                          "paddingTop": "@sliderPaddingTop",
                           "width": "${viewport.width - (@marginHorizontal*2)}"
+                        },
+                        {
+                          "type": "AlexaTransportControls",
+                          "id": "indeterminateTransportControls",
+                          "mediaComponentId": "videoPlayer",
+                          "playPauseToggleButtonId": "playPauseToggleButtonId",
+                          "primaryControlSize": "@primaryControlSize",
+                          "secondaryControls": "none",
+                          "autoplay": true,
+                          "theme": "${viewport.theme}"
                         }
                       ]
                     }

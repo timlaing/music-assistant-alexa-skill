@@ -51,10 +51,11 @@ def add_apl(response_builder, start_paused=False):
         logging.debug("Could not set video autoplay in APL template")
 
     try:
-        transport_controls = apl_document["layouts"]["AudioPlayer"]["item"][0]["items"][
+        slider_container = apl_document["layouts"]["AudioPlayer"]["item"][0]["items"][
             2
-        ]["items"][1]["items"][1]["items"][0]["item"][1]
-        transport_controls["autoplay"] = autoplay
+        ]["items"][1]["items"]
+        slider_container[1]["items"][0]["item"][1]["autoplay"] = autoplay
+        slider_container[3]["items"][1]["autoplay"] = autoplay
     except (KeyError, IndexError):
         logging.debug("Could not set transport autoplay in APL template")
 
