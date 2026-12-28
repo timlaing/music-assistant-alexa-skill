@@ -332,7 +332,78 @@ def test_skills_expose_one_stable_display_name(deployment):
     ]
 
 
-def test_redeploy_new_locale_keeps_the_skill_display_name(deployment, monkeypatch):
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    "names, expected",
+    [
+        (
+            {
+                "en-GB": "Configured name",
+                "en-US": "US name",
+                "de-DE": "German name",
+                "fr-FR": "French name",
+            },
+            "Configured name",
+        ),
+        (
+            {"fr-FR": "French name", "de-DE": "German name", "en-US": "US name"},
+            "US name",
+        ),
+        ({"fr-FR": "French name", "de-DE": "German name"}, "German name"),
+        ({}, "Unnamed skill"),
+    ],
+)
+def test_skills_display_name_is_order_independent(deployment, names, expected, reverse):
+    manager, amazon = deployment
+    names = dict(reversed(list(names.items()))) if reverse else names
+    original = amazon.request
+
+    def request(method, url, **kwargs):
+        if method == "GET" and url == API + "/v1/skills":
+            return Response(
+                {
+                    "skills": [
+                        {
+                            "skillId": SKILL,
+                            "nameByLocale": names,
+                            "stage": "development",
+                            "apis": ["custom"],
+                        }
+                    ]
+                }
+            )
+        return original(method, url, **kwargs)
+
+    amazon.request = request
+    assert manager.skills("vendor")[0]["name"] == expected
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_redeploy_new_locale_inherits_name_deterministically(
+    deployment, monkeypatch, reverse
+):
+    manager, amazon = deployment
+    manifest = json.loads(amazon.files["skill-package/skill.json"])
+    pub = manifest["manifest"]["publishingInformation"]
+    pub["locales"] = {
+        "en-US": {"name": "US name"},
+        "en-GB": {"name": "My personal radio"},
+    }
+    if reverse:
+        pub["locales"] = dict(reversed(list(pub["locales"].items())))
+    amazon.files["skill-package/skill.json"] = json.dumps(manifest).encode()
+    monkeypatch.setenv("LOCALE", "es-ES")
+    manager.update(client_key=config_key())
+    deploy(manager)
+    assert manager.state["phase"] == "complete"
+    locales = json.loads(amazon.files["skill-package/skill.json"])["manifest"][
+        "publishingInformation"
+    ]["locales"]
+    assert locales["en-GB"]["name"] == "My personal radio"
+    assert locales["es-ES"]["name"] == "US name"
+
+
+def test_redeploy_without_en_us_inherits_single_existing_name(deployment, monkeypatch):
     manager, amazon = deployment
     manifest = json.loads(amazon.files["skill-package/skill.json"])
     pub = manifest["manifest"]["publishingInformation"]
@@ -345,7 +416,6 @@ def test_redeploy_new_locale_keeps_the_skill_display_name(deployment, monkeypatc
     locales = json.loads(amazon.files["skill-package/skill.json"])["manifest"][
         "publishingInformation"
     ]["locales"]
-    assert locales["en-GB"]["name"] == "My personal radio"
     assert locales["es-ES"]["name"] == "My personal radio"
 
 

@@ -502,6 +502,45 @@ def _package_invocation(files, locale):
     return None
 
 
+def _display_name(entries, preferred=None, key=None):
+    """Choose one display name deterministically from a locale-keyed map.
+
+    Entries may be Amazon's nameByLocale strings or manifest locale objects.
+    Preference is the configured locale, then en-US, en-GB, then remaining
+    locales sorted by key, so Amazon's map ordering cannot change the label.
+    """
+    if not isinstance(entries, dict):
+        return None
+    names = {}
+    for locale, entry in entries.items():
+        value = entry.get(key) if key and isinstance(entry, dict) else entry
+        if isinstance(value, str) and value.strip():
+            names[locale] = value.strip()
+    order = list(dict.fromkeys([preferred, "en-US", "en-GB"]))
+    order.extend(sorted(locale for locale in names if locale not in order))
+    return next((names[locale] for locale in order if locale in names), None)
+
+
+def _add_publishing_locale(locales, config, existing):
+    """Add a missing locale to a publishing manifest, inheriting the skill name."""
+    locale = config["locale"]
+    template = json.loads((APP_DIR / SKILL_JSON_NAME).read_text())["manifest"][
+        "publishingInformation"
+    ]["locales"]
+    # A bundled model can outpace the template's publishing entries; fall
+    # back to the en-US entry so deployment still yields a complete
+    # manifest instead of failing on a missing locale.
+    entry = copy.deepcopy(template.get(locale, template["en-US"]))
+    if existing:
+        # Adding a locale to an existing skill must keep its display name
+        # instead of inheriting the template's placeholder, which would
+        # give the skill another name in Amazon's nameByLocale.
+        display_name = _display_name(locales, locale, "name")
+        if display_name:
+            entry["name"] = display_name
+    locales[locale] = entry
+
+
 def configure_package(files, manifest_path, config, existing):
     files = copy.copy(files)
     manifest = json.loads(files[manifest_path])["manifest"]
@@ -509,27 +548,7 @@ def configure_package(files, manifest_path, config, existing):
     locale = config["locale"]
     locales = pub.setdefault("locales", {})
     if locale not in locales:
-        template = json.loads((APP_DIR / SKILL_JSON_NAME).read_text())["manifest"][
-            "publishingInformation"
-        ]["locales"]
-        # A bundled model can outpace the template's publishing entries; fall
-        # back to the en-US entry so deployment still yields a complete
-        # manifest instead of failing on a missing locale.
-        locales[locale] = copy.deepcopy(template.get(locale, template["en-US"]))
-        if existing:
-            # Adding a locale to an existing skill must keep its display name
-            # instead of inheriting the template's placeholder, which would
-            # give the skill another name in Amazon's nameByLocale.
-            display_name = next(
-                (
-                    entry.get("name")
-                    for key, entry in locales.items()
-                    if key != locale and isinstance(entry, dict) and entry.get("name")
-                ),
-                None,
-            )
-            if display_name:
-                locales[locale]["name"] = display_name
+        _add_publishing_locale(locales, config, existing)
     if not existing:
         pub["locales"] = {locale: locales[locale]}
         locales[locale]["name"] = "Music Assistant"
@@ -1023,13 +1042,13 @@ class DeploymentManager:
                 if skill.get("stage") == "development" and "custom" in skill.get(
                     "apis", []
                 ):
-                    names = skill.get("nameByLocale")
-                    names = names if isinstance(names, dict) else {}
+                    names = skill.get("nameByLocale", {})
                     # Show one stable display name: a skill accumulates locales
                     # over time, so concatenating every locale name would make
                     # the dropdown label grow on each redeploy.
-                    name = names.get(get_setting("LOCALE", "en-US")) or next(
-                        (value for value in names.values() if value), "Unnamed skill"
+                    name = (
+                        _display_name(names, get_setting("LOCALE", "en-US"))
+                        or "Unnamed skill"
                     )
                     result[skill["skillId"]] = {
                         "id": skill["skillId"],
