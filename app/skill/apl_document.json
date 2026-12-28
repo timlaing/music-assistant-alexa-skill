@@ -498,6 +498,7 @@
         "elapsedSeconds": 0,
         "timingStamp": 0,
         "liveStream": false,
+        "audioControlType": "skip",
         "sliderType": "indeterminate"
       }
     ]

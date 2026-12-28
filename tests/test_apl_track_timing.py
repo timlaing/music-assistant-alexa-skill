@@ -317,6 +317,7 @@ def test_live_stream_with_ma_timing_shows_track_duration_without_seek():
     item = document["mainTemplate"]["items"][0]
     assert item["liveStream"] is True
     assert item["sliderType"] == "determinate"
+    assert item["audioControlType"] == "none"
     assert item["durationSeconds"] == 395.0
     slider = document["layouts"]["AudioPlayer"]["item"][0]["items"][2]["items"][1][
         "items"
@@ -386,3 +387,6 @@ def test_indeterminate_branch_keeps_play_pause_without_prev_next():
         indeterminate_controls["playPauseToggleButtonId"] == "playPauseToggleButtonId"
     )
     assert containers[3]["items"][0]["progressBarType"] == "indeterminate"
+    document_item = document["mainTemplate"]["items"][0]
+    assert document_item["audioControlType"] == "none"
+    assert document_item["sliderType"] == "indeterminate"

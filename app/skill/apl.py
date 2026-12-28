@@ -79,6 +79,8 @@ def add_apl(response_builder, start_paused=False):
                 "elapsedSeconds": metadata.get("elapsedSeconds") or 0,
                 "timingStamp": metadata.get("timingStamp") or 0,
                 "liveStream": bool(metadata.get("liveStream")),
+                # Live/radio has no queue to skip; play/pause stays available.
+                "audioControlType": "none" if metadata.get("liveStream") else "skip",
                 "sliderType": metadata.get("sliderType")
                 or ("determinate" if duration > 0 else "indeterminate"),
             }
