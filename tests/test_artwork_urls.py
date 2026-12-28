@@ -145,6 +145,40 @@ def test_normalize_artwork_url_explicit_origin_for_separate_host():
         )
         == "https://streams.example.com/music/cover.jpg"
     )
+    # The explicit origin must not contribute its port to another MA host.
+    assert (
+        normalize_artwork_url(
+            "http://ma.local:8123/imageproxy/cover.jpg",
+            BASE,
+            ma_api_url=API_URL,
+            ma_artwork_origin=origin,
+            stream_url=RADIO_STREAM,
+        )
+        == "http://ma.local:8123/imageproxy/cover.jpg"
+    )
+
+
+def test_normalize_artwork_url_documented_proxy_port_with_radio_stream():
+    # MA_API_URL on 8095 paired with a direct radio stream: the documented
+    # image-proxy port 8097 on the known MA host is still recognized.
+    assert (
+        normalize_artwork_url(
+            "http://ma.local:8097/imageproxy/cover.jpg",
+            BASE,
+            ma_api_url=API_URL,
+            stream_url=RADIO_STREAM,
+        )
+        == "https://streams.example.com/music/imageproxy/cover.jpg"
+    )
+    assert (
+        normalize_artwork_url(
+            "http://ma.local:8123/imageproxy/cover.jpg",
+            BASE,
+            ma_api_url=API_URL,
+            stream_url=RADIO_STREAM,
+        )
+        == "http://ma.local:8123/imageproxy/cover.jpg"
+    )
 
 
 def test_normalize_artwork_url_invalid_and_missing_base():
@@ -277,3 +311,21 @@ def test_push_url_normalizes_only_ma_artwork(
     )
     assert response.status_code == 200
     assert get_ma()["imageUrl"] == expected
+
+
+def test_push_url_rewrites_documented_proxy_port_with_radio_stream(client, monkeypatch):
+    monkeypatch.setenv("MA_HOSTNAME", BASE)
+    monkeypatch.setenv("MA_API_URL", API_URL)
+    response = client.post(
+        "/ma/push-url",
+        json={
+            "streamUrl": RADIO_STREAM,
+            "imageUrl": "http://ma.local:8097/imageproxy/art.jpg",
+            "title": "Song",
+        },
+        headers={"Authorization": "Basic dGVzdC11c2VyOnRlc3QtcGFzc3dvcmQ="},
+    )
+    assert response.status_code == 200
+    assert (
+        get_ma()["imageUrl"] == "https://streams.example.com/music/imageproxy/art.jpg"
+    )

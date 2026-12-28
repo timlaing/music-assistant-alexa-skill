@@ -11,6 +11,8 @@ MA_STREAM_PREFIXES = (
     "/announcement/",
 )
 MA_IMAGEPROXY_PREFIX = "/imageproxy/"
+# Documented Music Assistant stream/image-proxy port (README, NPM setup).
+MA_IMAGEPROXY_PORT = 8097
 
 
 def public_base(value):
@@ -87,14 +89,23 @@ def _under_prefix(path, prefix):
 def ma_artwork_origins(ma_api_url="", ma_artwork_origin="", stream_url=""):
     """Identify MA-served artwork origins without guessing from hostname shapes.
 
-    Returns ``(exact_origins, hosts, ports)``. An explicit MA artwork origin
-    identifies both an exact origin and its host/port; the optional control API
-    URL and an MA-served stream URL supply known MA hostnames and ports only,
-    so ports that MA does not use are never assumed to serve ``/imageproxy/``.
-    A radio stream pointing at a provider supplies nothing.
+    Returns ``(exact_origins, host_ports)``. An explicit MA artwork origin is
+    an exact origin match only. The optional control API URL and an MA-served
+    stream URL each pair their known hostname with the ports MA uses on that
+    host: the observed port and the documented ``/imageproxy/`` port (8097).
+    Keeping ports paired with their host avoids invented host/port combinations;
+    a radio stream pointing at a provider supplies nothing.
     """
-    exact_origins, hosts, ports = set(), set(), set()
-    candidates = (ma_artwork_origin, ma_api_url)
+    exact_origins = set()
+    if ma_artwork_origin:
+        try:
+            origin = _origin(urlsplit(ma_artwork_origin))
+        except ValueError:
+            origin = None
+        if origin is not None:
+            exact_origins.add(origin)
+    host_ports = {}
+    candidates = (ma_api_url,)
     if _is_ma_stream_url(stream_url):
         candidates += (stream_url,)
     for candidate in candidates:
@@ -106,24 +117,19 @@ def ma_artwork_origins(ma_api_url="", ma_artwork_origin="", stream_url=""):
             continue
         if origin is None:
             continue
-        if candidate == ma_artwork_origin:
-            exact_origins.add(origin)
-        hosts.add(origin[1])
-        ports.add(origin[2])
-    return exact_origins, hosts, ports
+        host_ports.setdefault(origin[1], set()).update((origin[2], MA_IMAGEPROXY_PORT))
+    return exact_origins, host_ports
 
 
-def _is_ma_artwork(source, exact_origins, hosts, ports):
+def _is_ma_artwork(source, exact_origins, host_ports):
     """True when ``source`` is an absolute URL served by Music Assistant."""
     origin = _origin(source)
     if origin is None:
         return False
     if exact_origins and origin in exact_origins:
         return True
-    return (
-        source.path.startswith(MA_IMAGEPROXY_PREFIX)
-        and source.hostname.lower() in hosts
-        and origin[2] in ports
+    return source.path.startswith(MA_IMAGEPROXY_PREFIX) and origin[2] in host_ports.get(
+        source.hostname.lower(), ()
     )
 
 
@@ -174,9 +180,9 @@ def normalize_artwork_url(
         source.path, target.path.rstrip("/")
     ):
         return url
-    exact_origins, hosts, ports = ma_artwork_origins(
+    exact_origins, host_ports = ma_artwork_origins(
         ma_api_url, ma_artwork_origin, stream_url
     )
-    if not _is_ma_artwork(source, exact_origins, hosts, ports):
+    if not _is_ma_artwork(source, exact_origins, host_ports):
         return url
     return rewrite_url(url, base)
