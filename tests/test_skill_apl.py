@@ -103,6 +103,7 @@ def test_apl_background_softens_artwork_for_text_contrast():
     assert backgrounds[0]["backgroundImageSource"] == "${backgroundImageSource}"
     assert backgrounds[0]["backgroundBlur"] is True
     assert backgrounds[0]["colorOverlay"] is True
+    assert backgrounds[0]["overlayGradient"] is True
 
 
 def test_background_refresh_keeps_blur_and_scrim(monkeypatch):
@@ -133,8 +134,8 @@ def test_background_refresh_keeps_blur_and_scrim(monkeypatch):
             "value": "https://cdn.example.com/new-bg.jpg",
         }
     ]
-    # Refresh only sets the image source; blur and scrim stay on the layout.
+    # Refresh only sets the image source; blur and scrims stay on the layout.
     assert not any(
-        command.get("property") in ("backgroundBlur", "colorOverlay")
+        command.get("property") in ("backgroundBlur", "colorOverlay", "overlayGradient")
         for command in commands
     )

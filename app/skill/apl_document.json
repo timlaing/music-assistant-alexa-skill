@@ -122,7 +122,8 @@
               "description": "Main background with blur and scrim for text contrast",
               "backgroundImageSource": "${backgroundImageSource}",
               "backgroundBlur": true,
-              "colorOverlay": true
+              "colorOverlay": true,
+              "overlayGradient": true
             },
             {
               "type": "AlexaHeader",
