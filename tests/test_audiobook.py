@@ -330,6 +330,7 @@ SEARCH_QUERY_LOCALES = [
     ("en-US", "play the audiobook {query}"),
     ("es-ES", "reproduce el audiolibro {query}"),
     ("es-MX", "reproduce el audiolibro {query}"),
+    ("es-US", "reproduce el audiolibro {query}"),
     ("fr-CA", "joue le livre audio {query}"),
     ("fr-FR", "joue le livre audio {query}"),
     ("it-IT", "riproduci l'audiolibro {query}"),
