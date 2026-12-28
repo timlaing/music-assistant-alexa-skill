@@ -39,19 +39,19 @@ MA_COMMAND_FAILED_MSG = _("Sorry, I could not reach Music Assistant to skip the 
 
 _request_info = ContextVar("playback_metadata", default=None)
 
-# MA serves these paths with an unbounded Content-Length; ExoPlayer reports a
-# bogus multi-hour duration from the 0xFFFFFFFF WAV header for them.
-LIVE_STREAM_SEGMENTS = ("/flow/", "/source/", "/pluginsource/", "/announcement/")
+# MA serves these path segments with an unbounded Content-Length; ExoPlayer
+# reports a bogus multi-hour duration from the 0xFFFFFFFF WAV header for them.
+LIVE_STREAM_SEGMENTS = ("flow", "source", "pluginsource", "announcement")
 
 
 def _is_live_stream(url, duration=0):
-    path = urlsplit(url or "").path.lower()
-    if any(segment in path for segment in LIVE_STREAM_SEGMENTS):
+    segments = [part for part in urlsplit(url or "").path.lower().split("/") if part]
+    if any(part in LIVE_STREAM_SEGMENTS for part in segments):
         return True
     # MA serves both bounded track files and unbounded radio on /single/;
     # without a track duration from MA, treat it as live to avoid ExoPlayer's
     # bogus multi-hour duration from the 0xFFFFFFFF WAV header.
-    return "/single/" in path and duration <= 0
+    return "single" in segments and duration <= 0
 
 
 def _slider_type(live_stream, duration):
@@ -80,6 +80,9 @@ def _metadata(payload):
     elapsed = _milliseconds(payload.get("elapsedMs"))
     if duration:
         elapsed = min(elapsed, duration)
+    # MA player snapshots carry a monotonic `version`; that is the timingStamp
+    # the APL screen watches to re-anchor its clock on fresh pushes. The
+    # /alexa/push-url path (set_alexa) has no version, so its stamp stays 0.
     version = payload.get("version")
     live_stream = _is_live_stream(url, duration)
     return {

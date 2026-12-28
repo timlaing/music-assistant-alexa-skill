@@ -147,6 +147,7 @@ def test_add_apl_drives_slider_from_track_timing():
     assert binds["progressAnchor"] == "${elapsedMs}"
     assert binds["anchorTime"] == "${utcTime}"
     assert binds["lastTimingStamp"] == "${timingStamp}"
+    assert binds["wasPaused"] is False
     assert binds["mediaTotalMs"] == 0
     assert binds["videoTotalValue"] == (
         "${durationMs > 0 ? durationMs : (liveStream ? 0 : mediaTotalMs)}"
@@ -159,6 +160,25 @@ def test_add_apl_drives_slider_from_track_timing():
     assert all(command["property"] == "mediaTotalMs" for command in fallbacks)
     assert video["onTimeUpdate"][0]["value"].startswith("${event.currentTime}|")
     assert video["onTimeUpdate"][-1]["value"] == EXPECTED_PROGRESS
+    resume = [
+        command
+        for command in video["onTimeUpdate"]
+        if command.get("when") == "${wasPaused && !event.paused}"
+    ]
+    assert {command["property"] for command in resume} == {
+        "progressAnchor",
+        "anchorTime",
+        "wasPaused",
+    }
+    assert any(
+        command.get("when") == "${event.paused}"
+        and command.get("property") == "wasPaused"
+        for command in video["onTimeUpdate"]
+    )
+    assert any(
+        command.get("property") == "wasPaused" and command.get("value") is True
+        for command in video["onPause"]
+    )
     reanchor = [
         command
         for command in video["onTimeUpdate"]
@@ -284,6 +304,7 @@ def test_metadata_refresh_delivers_new_track_timing(client, monkeypatch):
         ("https://ma/announcement/session/Echo.mp3", True, "indeterminate"),
         ("https://ma/single/session/queue/item/Echo.mp3", True, "indeterminate"),
         ("https://cdn.example.com/song.mp3", False, "determinate"),
+        ("https://cdn.example.com/my-flow-file/song.mp3", False, "determinate"),
     ],
 )
 def test_stream_classification_without_ma_timing(url, live, slider_type):
@@ -379,25 +400,77 @@ def test_update_apl_metadata_tracks_live_stream_switch(monkeypatch):
     assert _property(commands, "AudioPlayerRoot", "sliderType") == "indeterminate"
 
 
-def test_indeterminate_branch_keeps_play_pause_without_prev_next():
-    shared_store.set_ma({"streamUrl": STREAM, "title": "Radio"})
+def test_runtime_visibility_transitions_on_one_rendered_document(monkeypatch):
+    """All variants inflate once; dynamic display bindings switch them on refresh."""
+    monkeypatch.setenv("ENABLE_APL", "true")
+    shared_store.set_ma({"streamUrl": STREAM, "title": "Track", "durationMs": 395000})
     builder = ResponseFactory()
     apl.add_apl(builder)
     document = _directive(builder).document
     containers = _containers(document)
+    assert (
+        containers[1]["display"]
+        == "${sliderType != 'indeterminate' ? 'normal' : 'none'}"
+    )
+    assert (
+        containers[3]["display"]
+        == "${sliderType == 'indeterminate' ? 'normal' : 'none'}"
+    )
+    assert "when" not in containers[1]
+    assert "when" not in containers[3]
+
     bounded_controls = containers[1]["items"][0]["item"][1]
     live_controls = containers[1]["items"][0]["item"][2]
     indeterminate_controls = containers[3]["items"][1]
-    assert bounded_controls["when"] == "${!liveStream}"
+    assert bounded_controls["display"] == "${!liveStream ? 'normal' : 'none'}"
     assert bounded_controls["secondaryControls"] == "${audioControlType}"
-    assert live_controls["when"] == "${liveStream}"
+    assert live_controls["display"] == "${liveStream ? 'normal' : 'none'}"
     assert live_controls["secondaryControls"] == "none"
     assert indeterminate_controls["type"] == "AlexaTransportControls"
     assert indeterminate_controls["secondaryControls"] == "none"
     assert (
-        indeterminate_controls["playPauseToggleButtonId"] == "playPauseToggleButtonId"
+        indeterminate_controls["playPauseToggleButtonId"]
+        == "indeterminatePlayPauseToggleButtonId"
     )
     assert containers[3]["items"][0]["progressBarType"] == "indeterminate"
-    document_item = document["mainTemplate"]["items"][0]
-    assert document_item["audioControlType"] == "none"
-    assert document_item["sliderType"] == "indeterminate"
+    assert {
+        bounded_controls["playPauseToggleButtonId"],
+        live_controls["playPauseToggleButtonId"],
+        indeterminate_controls["playPauseToggleButtonId"],
+    } == {
+        "playPauseToggleButtonId",
+        "livePlayPauseToggleButtonId",
+        "indeterminatePlayPauseToggleButtonId",
+    }
+
+    # Bounded (determinate + prev/next) -> live with MA timing (determinate, play/pause only)
+    data._request_info.set(
+        {"durationMs": 210000, "elapsedMs": 0, "timingStamp": 6, "liveStream": True}
+    )
+    builder = ResponseFactory()
+    util.update_apl_metadata(builder)
+    commands = _commands(builder)
+    assert _property(commands, "AudioPlayerRoot", "sliderType") == "determinate"
+    assert _property(commands, "AudioPlayerRoot", "liveStream") is True
+    assert _property(commands, "AudioPlayerRoot", "audioControlType") == "none"
+
+    # -> live without MA timing (indeterminate bar + play/pause only)
+    data._request_info.set(
+        {"durationMs": 0, "elapsedMs": 0, "timingStamp": 7, "liveStream": True}
+    )
+    builder = ResponseFactory()
+    util.update_apl_metadata(builder)
+    commands = _commands(builder)
+    assert _property(commands, "AudioPlayerRoot", "sliderType") == "indeterminate"
+    assert _property(commands, "AudioPlayerRoot", "liveStream") is True
+
+    # -> back to bounded with MA timing (determinate + prev/next)
+    data._request_info.set(
+        {"durationMs": 395000, "elapsedMs": 0, "timingStamp": 8, "liveStream": False}
+    )
+    builder = ResponseFactory()
+    util.update_apl_metadata(builder)
+    commands = _commands(builder)
+    assert _property(commands, "AudioPlayerRoot", "sliderType") == "determinate"
+    assert _property(commands, "AudioPlayerRoot", "liveStream") is False
+    assert _property(commands, "AudioPlayerRoot", "audioControlType") == "skip"
