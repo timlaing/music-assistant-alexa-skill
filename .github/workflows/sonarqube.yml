@@ -16,6 +16,7 @@ jobs:
     env:
       SONAR_HOST_URL: https://sonarcloud.io
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_SOURCES: app,scripts,Dockerfile,.github/workflows
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,6 +45,14 @@ jobs:
           set -euo pipefail
           test -f .coverage/coverage.xml || { echo "Coverage report missing"; exit 1; }
           python3 -c "import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])" .coverage/coverage.xml
+
+      - name: Validate scanner sources
+        run: |
+          set -euo pipefail
+          IFS=, read -ra paths <<< "$SONAR_SOURCES"
+          for path in "${paths[@]}"; do
+            test -e "$path" || { echo "SonarQube source missing: $path"; exit 1; }
+          done
 
       - name: Validate run metadata
         id: validate
@@ -92,7 +101,7 @@ jobs:
             -Dsonar.projectKey=timlaing_music-assistant-alexa-skill
             -Dsonar.organization=timlaing
             -Dsonar.projectName=music-assistant-alexa-skill
-            -Dsonar.sources=app,scripts,addons,Dockerfile,.github/workflows
+            -Dsonar.sources=${{ env.SONAR_SOURCES }}
             -Dsonar.tests=tests
             -Dsonar.python.coverage.reportPaths=.coverage/coverage.xml
             -Dsonar.python.version=3.14
@@ -107,7 +116,7 @@ jobs:
             -Dsonar.projectKey=timlaing_music-assistant-alexa-skill
             -Dsonar.organization=timlaing
             -Dsonar.projectName=music-assistant-alexa-skill
-            -Dsonar.sources=app,scripts,addons,Dockerfile,.github/workflows
+            -Dsonar.sources=${{ env.SONAR_SOURCES }}
             -Dsonar.tests=tests
             -Dsonar.python.coverage.reportPaths=.coverage/coverage.xml
             -Dsonar.python.version=3.14
