@@ -69,9 +69,7 @@
       option(
         el("skills"),
         skill.id,
-        (Object.values(skill.names).join(" / ") || "Unnamed skill") +
-          " — " +
-          skill.id,
+        (skill.name || "Unnamed skill") + " — " + skill.id,
       ),
     );
     const current = window.setupStatus || {};

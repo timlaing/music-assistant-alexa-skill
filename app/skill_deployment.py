@@ -515,7 +515,21 @@ def configure_package(files, manifest_path, config, existing):
         # A bundled model can outpace the template's publishing entries; fall
         # back to the en-US entry so deployment still yields a complete
         # manifest instead of failing on a missing locale.
-        locales[locale] = template.get(locale, template["en-US"])
+        locales[locale] = copy.deepcopy(template.get(locale, template["en-US"]))
+        if existing:
+            # Adding a locale to an existing skill must keep its display name
+            # instead of inheriting the template's placeholder, which would
+            # give the skill another name in Amazon's nameByLocale.
+            display_name = next(
+                (
+                    entry.get("name")
+                    for key, entry in locales.items()
+                    if key != locale and isinstance(entry, dict) and entry.get("name")
+                ),
+                None,
+            )
+            if display_name:
+                locales[locale]["name"] = display_name
     if not existing:
         pub["locales"] = {locale: locales[locale]}
         locales[locale]["name"] = "Music Assistant"
@@ -1009,9 +1023,18 @@ class DeploymentManager:
                 if skill.get("stage") == "development" and "custom" in skill.get(
                     "apis", []
                 ):
+                    names = skill.get("nameByLocale")
+                    names = names if isinstance(names, dict) else {}
+                    # Show one stable display name: a skill accumulates locales
+                    # over time, so concatenating every locale name would make
+                    # the dropdown label grow on each redeploy.
+                    name = names.get(get_setting("LOCALE", "en-US")) or next(
+                        (value for value in names.values() if value), "Unnamed skill"
+                    )
                     result[skill["skillId"]] = {
                         "id": skill["skillId"],
-                        "names": skill.get("nameByLocale", {}),
+                        "name": name,
+                        "names": names,
                     }
             new_token = body.get("nextToken")
             if not new_token:
