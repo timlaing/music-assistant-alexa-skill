@@ -23,19 +23,24 @@ def stream_error(payload):
     return None
 
 
-def pushed_image(payload, base):
-    """Normalize pushed artwork without rewriting public external hosts.
+def pushed_image(payload, raw_url, base):
+    """Publish MA-served artwork on ``base``, preserving provider origins.
 
-    Internal/LAN and HTTP URLs (including proxy-relative paths) are published
-    on ``base``; HTTPS URLs on public provider hosts stay untouched so Alexa
-    can load radio/provider artwork directly (issue #167).
+    MA's control API URL is optional; when it is unset, an MA-served stream URL
+    or an explicit MA artwork origin supplies the known MA origin (issue #167).
     """
     image_url = payload.get("imageUrl")
     if not image_url:
         return image_url
     if not isinstance(image_url, str):
         raise ValueError("imageUrl must be a string")
-    return normalize_artwork_url(image_url, base)
+    return normalize_artwork_url(
+        image_url,
+        base,
+        ma_api_url=get_setting("MA_API_URL", ""),
+        ma_artwork_origin=get_setting("MA_ARTWORK_ORIGIN", ""),
+        stream_url=raw_url,
+    )
 
 
 def push_url():
@@ -47,7 +52,7 @@ def push_url():
     base = get_setting("MA_HOSTNAME", "").strip()
     try:
         stream_url = rewrite_url(raw_url, base)
-        image_url = pushed_image(payload, base)
+        image_url = pushed_image(payload, raw_url, base)
     except (TypeError, ValueError):
         return jsonify({"error": "Invalid streamUrl or imageUrl"}), 400
     player_id = payload.get("playerId")

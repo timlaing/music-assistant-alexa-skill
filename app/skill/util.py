@@ -81,19 +81,22 @@ def audio_data():
 
 
 def _normalize_artwork_url(url):
-    """Normalize a cover/artwork URL for public HTTPS (issue #167).
-
-    Internal/LAN and HTTP URLs are rewritten onto ``MA_HOSTNAME``; external
-    HTTPS provider artwork keeps its own host so Alexa can load it.
-    """
+    """Publish MA-served artwork on ``MA_HOSTNAME``, preserving provider URLs."""
     if not url:
         return ""
     try:
         hostname = get_ma_hostname(raise_on_http_scheme=False)
-        if hostname:
-            from public_urls import normalize_artwork_url
+        if not hostname:
+            return url
+        from public_urls import normalize_artwork_url
 
-            return normalize_artwork_url(url, hostname)
+        return normalize_artwork_url(
+            url,
+            hostname,
+            ma_api_url=get_setting("MA_API_URL", ""),
+            ma_artwork_origin=get_setting("MA_ARTWORK_ORIGIN", ""),
+            stream_url=data.get_info().get("audioSources", ""),
+        )
     except Exception:
         pass
     return url

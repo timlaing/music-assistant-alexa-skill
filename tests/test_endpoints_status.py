@@ -657,6 +657,7 @@ def test_status_urls_reports_reachability_snapshot(client, monkeypatch):
 def test_compute_metadata_html_rewrites_image_hosts(monkeypatch):
     from skill import data as skill_data
 
+    monkeypatch.setenv("MA_API_URL", "http://192.168.1.10:8095")
     monkeypatch.setattr(
         skill_data,
         "get_info",

@@ -1,31 +1,16 @@
 """Public HTTPS URL normalization shared by stream and artwork handling."""
 
-import ipaddress
-import socket
 from urllib.parse import quote, urlsplit, urlunsplit
 
-# Suffixes (plus single-label names and non-global IP literals) that the public
-# internet cannot resolve to a routable address. Mirrored by reachability's
-# DoH guard, which must not leak internal hostnames to a public resolver.
-_LAN_ONLY_SUFFIXES = (
-    ".local",  # mDNS, e.g. homeassistant.local
-    ".localdomain",
-    ".lan",
-    ".home",
-    ".home.arpa",
-    ".internal",
-    ".intranet",
-    ".private",
-    ".corp",
-    ".localhost",
-    ".homenetwork",
-    ".test",  # IANA-reserved (RFC 6761): never publicly routable
-    ".invalid",
-    ".onion",  # Tor
-    # ".example" is RFC-reserved too, but the test suite uses it as the mock
-    # public namespace (e.g. streams.example), so it is deliberately not
-    # blocked here.
+# Paths Music Assistant uses for its own audio streams and image proxy.
+MA_STREAM_PREFIXES = (
+    "/flow/",
+    "/single/",
+    "/pluginsource/",
+    "/source/",
+    "/announcement/",
 )
+MA_IMAGEPROXY_PREFIX = "/imageproxy/"
 
 
 def public_base(value):
@@ -75,56 +60,123 @@ def rewrite_url(url, base):
     )
 
 
-def _is_internal_host(hostname):
-    """True for IP literals, single-label names and LAN-only suffixes."""
-    if not hostname:
-        return True
-    host = hostname.partition("%")[0]
+def _origin(parsed):
+    """(scheme, hostname, effective port) for an HTTP(S) URL, or None."""
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    return (
+        parsed.scheme,
+        parsed.hostname.lower(),
+        parsed.port or (443 if parsed.scheme == "https" else 80),
+    )
+
+
+def _is_ma_stream_url(url):
+    """True only when a pushed stream URL follows one of MA's own routes."""
     try:
-        return not ipaddress.ip_address(host).is_global
+        path = urlsplit(url).path
     except ValueError:
-        pass
-    try:
-        socket.inet_aton(host)
-        return True  # legacy IPv4 spelling (e.g. "127.1")
-    except OSError:
-        pass
-    name = host.lower().rstrip(".")
-    return "." not in name or name.endswith(_LAN_ONLY_SUFFIXES)
+        return False
+    return path.startswith(MA_STREAM_PREFIXES)
 
 
-def normalize_artwork_url(url, base):
-    """Return a publicly loadable HTTPS artwork URL (issue #167).
+def _under_prefix(path, prefix):
+    return path == prefix or path.startswith(prefix + "/")
 
-    Internal/LAN and plain HTTP URLs are rewritten onto ``base``; relative
-    proxy paths are resolved against it. Already-public HTTPS URLs on external
-    hosts are kept as-is — rewriting their host to ``MA_HOSTNAME`` would break
-    provider artwork such as radio station images on an external host.
+
+def ma_artwork_origins(ma_api_url="", ma_artwork_origin="", stream_url=""):
+    """Identify MA-served artwork origins without guessing from hostname shapes.
+
+    Returns ``(exact_origins, hosts, ports)``. An explicit MA artwork origin
+    identifies both an exact origin and its host/port; the optional control API
+    URL and an MA-served stream URL supply known MA hostnames and ports only,
+    so ports that MA does not use are never assumed to serve ``/imageproxy/``.
+    A radio stream pointing at a provider supplies nothing.
+    """
+    exact_origins, hosts, ports = set(), set(), set()
+    candidates = (ma_artwork_origin, ma_api_url)
+    if _is_ma_stream_url(stream_url):
+        candidates += (stream_url,)
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            origin = _origin(urlsplit(candidate))
+        except ValueError:
+            continue
+        if origin is None:
+            continue
+        if candidate == ma_artwork_origin:
+            exact_origins.add(origin)
+        hosts.add(origin[1])
+        ports.add(origin[2])
+    return exact_origins, hosts, ports
+
+
+def _is_ma_artwork(source, exact_origins, hosts, ports):
+    """True when ``source`` is an absolute URL served by Music Assistant."""
+    origin = _origin(source)
+    if origin is None:
+        return False
+    if exact_origins and origin in exact_origins:
+        return True
+    return (
+        source.path.startswith(MA_IMAGEPROXY_PREFIX)
+        and source.hostname.lower() in hosts
+        and origin[2] in ports
+    )
+
+
+def _publish_relative_artwork(source, target):
+    """Resolve an MA-relative artwork path against the public base prefix."""
+    prefix = target.path.rstrip("/")
+    path = source.path
+    if not (prefix and _under_prefix(path, prefix)):
+        path = prefix + "/" + path.lstrip("/")
+    return urlunsplit(
+        (
+            "https",
+            target.netloc,
+            quote(path, safe="/:%@!$&'()*+,;=-._~"),
+            source.query,
+            source.fragment,
+        )
+    )
+
+
+def normalize_artwork_url(
+    url, base, *, ma_api_url="", ma_artwork_origin="", stream_url=""
+):
+    """Publish MA-served artwork on ``base``, preserving external provider URLs.
+
+    Relative MA paths (including ``/imageproxy/`` and paths already carrying the
+    public mount prefix) are resolved against ``base``. Absolute URLs are
+    rewritten only when the known MA origins identify them as MA-served;
+    external provider artwork keeps its own origin regardless of scheme
+    (issue #167).
     """
     if not url:
         return url
     if not isinstance(url, str):
         raise TypeError("URL must be a string")
     source = urlsplit(url)
-    if not source.scheme and source.netloc:
-        url = "https:" + url  # protocol-relative URL
-        source = urlsplit(url)
     if not source.scheme and not source.netloc:
         if not base:
             return url
-        target = urlsplit(public_base(base))
-        path = target.path.rstrip("/") + "/" + source.path.lstrip("/")
-        return urlunsplit(
-            (
-                "https",
-                target.netloc,
-                quote(path, safe="/:%@!$&'()*+,;=-._~"),
-                source.query,
-                source.fragment,
-            )
-        )
-    if source.scheme not in ("http", "https") or not source.hostname:
+        return _publish_relative_artwork(source, urlsplit(public_base(base)))
+    if _origin(source) is None:
         raise ValueError("Expected an HTTP or HTTPS source URL")
-    if source.scheme == "https" and not _is_internal_host(source.hostname):
+    if not base:
         return url
-    return rewrite_url(url, base) if base else url
+    target = urlsplit(public_base(base))
+    # Artwork already published on the configured public base needs no rewrite.
+    if _origin(source) == _origin(target) and _under_prefix(
+        source.path, target.path.rstrip("/")
+    ):
+        return url
+    exact_origins, hosts, ports = ma_artwork_origins(
+        ma_api_url, ma_artwork_origin, stream_url
+    )
+    if not _is_ma_artwork(source, exact_origins, hosts, ports):
+        return url
+    return rewrite_url(url, base)

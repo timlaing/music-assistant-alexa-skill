@@ -580,8 +580,8 @@ def _compute_metadata_html():
 
         metadata_info = dict(skill_data.get_info())  # Create a copy
 
-        # Show the same artwork URLs sent to Alexa: internal/HTTP URLs on
-        # MA_HOSTNAME, external HTTPS provider URLs untouched.
+        # Show the same artwork URLs sent to Alexa: MA-served URLs on
+        # MA_HOSTNAME, external provider URLs untouched.
         for key in ("coverImageSource", "backgroundImageSource"):
             if metadata_info.get(key):
                 metadata_info[key] = _normalize_artwork_url(metadata_info[key])

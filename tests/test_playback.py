@@ -312,7 +312,9 @@ def test_apl_opt_in_uses_request_snapshot(client, monkeypatch):
     )
 
 
-def test_internal_artwork_on_separate_port(client):
+def test_internal_artwork_on_separate_port(client, monkeypatch):
+    # Documented setup: MA control API on 8095, stream/image proxy on 8097.
+    monkeypatch.setenv("MA_API_URL", "http://ma.local:8095")
     assert (
         push(client, imageUrl="http://ma.local:8095/imageproxy/art").status_code == 200
     )
