@@ -117,6 +117,8 @@ async def _send_command(server_url, token, player_id, command):
 _PLAYERS_TTL = 15
 _players_lock = threading.Lock()
 _players_cache = {"at": 0.0, "players": None}
+_users_lock = threading.Lock()
+_users_cache = {"at": 0.0, "users": None}
 
 
 async def _fetch_players(server_url, token):
@@ -160,6 +162,56 @@ def list_ma_players():
     with _players_lock:
         _players_cache.update(at=time.time(), players=players)
     return players
+
+
+async def _fetch_users(server_url, token):
+    async with (
+        # Timeout FIRST so it also covers the connection handshake.
+        asyncio.timeout(5),
+        aiohttp.ClientSession() as session,
+        MusicAssistantClient(server_url, session, token=token) as client,
+    ):
+        return await client.auth.list_users()
+
+
+def list_ma_users():
+    """Return ``[{"user_id", "label"}]`` for every MA user, or None.
+
+    Listing users requires an admin MA token. ``None`` means Music Assistant
+    is unreachable, unconfigured, or the token cannot list users; callers must
+    fall back to accepting a raw user id instead of failing the request.
+    """
+    server_url = get_env_secret("MA_API_URL")
+    token = get_env_secret("MA_API_TOKEN")
+    if not server_url or not token:
+        return None
+    with _users_lock:
+        if time.time() - _users_cache["at"] < _PLAYERS_TTL:
+            return _users_cache["users"]
+    try:
+        raw = asyncio.run(_fetch_users(server_url, token)) or []
+    except Exception:
+        # Class name only: exception messages must never reach a response
+        # (CWE-209); full detail goes to the log.
+        logger.exception("Could not list Music Assistant users")
+        users = None
+    else:
+        users = [
+            {
+                "user_id": getattr(user, "user_id", None),
+                "label": (
+                    getattr(user, "display_name", None)
+                    or getattr(user, "username", None)
+                    or getattr(user, "user_id", None)
+                ),
+            }
+            for user in raw
+            if getattr(user, "user_id", None)
+        ]
+        users.sort(key=lambda u: (u["label"] or u["user_id"]).lower())
+    with _users_lock:
+        _users_cache.update(at=time.time(), users=users)
+    return users
 
 
 def send_player_command(player_id, command):

@@ -16,11 +16,13 @@ from shared_store import get_ma
 from skill import device_mapping, ma_control
 
 devices_bp = Blueprint("devices_bp", __name__)
+_DEVICES_PAGE = "devices_bp.devices_page"
 
 # Query-param codes the POST handler can redirect with, rendered as a note.
 # Only known codes are ever displayed (the query value itself is not echoed).
 _SAVE_ERRORS = {
-    "unknown-player": "That is not one of Music Assistant's players, so the mapping was left unchanged."
+    "unknown-player": "That is not one of Music Assistant's players, so the mapping was left unchanged.",
+    "unknown-user": "That is not one of Music Assistant's users, so the mapping was left unchanged.",
 }
 
 
@@ -126,18 +128,67 @@ def _player_options(saved_player, players):
     return options
 
 
-@devices_bp.route("/devices", methods=["GET"])
-def devices_page():
-    mapping = device_mapping.load_mapping()
-    seen = _seen_devices()
-    players = ma_control.list_ma_players()
+def _user_options(saved_user, users):
+    """Build the <option> rows for a device's MA user select, or None for text input."""
+    if users is None:
+        return None
+    options = [
+        {
+            "value": user["user_id"],
+            "label": user["label"] or user["user_id"],
+            "selected": user["user_id"] == saved_user,
+        }
+        for user in users
+    ]
+    if saved_user and not any(user["user_id"] == saved_user for user in users):
+        options.append(
+            {
+                "value": saved_user,
+                "label": f"{saved_user} (not in Music Assistant right now)",
+                "selected": True,
+            }
+        )
+    return options
+
+
+def _device_entry(device_id, info, mapping, user_mapping, players, users):
+    """Build one device card's template context."""
+    saved_player = mapping.get(device_id, "")
+    saved_user = user_mapping.get(device_id, "")
     player_names = {
         player["player_id"]: player["name"] or player["player_id"]
         for player in players or []
     }
+    user_names = {
+        user["user_id"]: user["label"] or user["user_id"] for user in users or []
+    }
+    return {
+        "device_id": device_id,
+        "short_id": device_id[-12:],
+        "last_seen": _format_ts(info.get("last_seen")),
+        "last_request": info.get("last_request") or "(not seen this session)",
+        "player_id": saved_player,
+        "player_name": player_names.get(saved_player)
+        or (saved_player if saved_player and players is not None else ""),
+        "options": _player_options(saved_player, players),
+        "user_id": saved_user,
+        "user_name": user_names.get(saved_user)
+        or (saved_user if saved_user and users is not None else ""),
+        "user_options": _user_options(saved_user, users),
+        "mapped": bool(saved_player),
+    }
+
+
+@devices_bp.route("/devices", methods=["GET"])
+def devices_page():
+    mapping = device_mapping.load_mapping()
+    user_mapping = device_mapping.load_user_mapping()
+    seen = _seen_devices()
+    players = ma_control.list_ma_players()
+    users = ma_control.list_ma_users()
 
     all_device_ids = sorted(
-        set(mapping.keys()) | set(seen.keys()),
+        set(mapping.keys()) | set(seen.keys()) | set(user_mapping.keys()),
         key=lambda d: -(seen.get(d, {}).get("last_seen") or 0),
     )
 
@@ -145,23 +196,12 @@ def devices_page():
     # a single stream snapshot cannot be associated with a specific Echo —
     # show it as a page-level hint only and never prefill player_id with it.
     stream_hint = _ma_stream_player_name()
-    devices = []
-    for device_id in all_device_ids:
-        info = seen.get(device_id, {})
-        saved_player = mapping.get(device_id, "")
-        devices.append(
-            {
-                "device_id": device_id,
-                "short_id": device_id[-12:],
-                "last_seen": _format_ts(info.get("last_seen")),
-                "last_request": info.get("last_request") or "(not seen this session)",
-                "player_id": saved_player,
-                "player_name": player_names.get(saved_player)
-                or (saved_player if saved_player and players is not None else ""),
-                "options": _player_options(saved_player, players),
-                "mapped": bool(saved_player),
-            }
+    devices = [
+        _device_entry(
+            device_id, seen.get(device_id, {}), mapping, user_mapping, players, users
         )
+        for device_id in all_device_ids
+    ]
 
     try:
         page = render_template(
@@ -182,6 +222,8 @@ def devices_page():
                 f"value='{escape(device['device_id'])}'>"
                 f"<input type='text' name='player_id' "
                 f"value='{escape(device['player_id'])}' placeholder='MA player_id'>"
+                f"<input type='text' name='user_id' "
+                f"value='{escape(device['user_id'])}' placeholder='MA user_id'>"
                 "<button type='submit'>Save</button></form></li>"
                 for device in devices
             )
@@ -195,13 +237,20 @@ def devices_page():
 def devices_save():
     device_id = (request.form.get("device_id") or "").strip()
     player_id = (request.form.get("player_id") or "").strip()
+    user_id = (request.form.get("user_id") or "").strip()
     if device_id:
-        # When the player list is available, only real MA player ids may enter
-        # the mapping - a display name (or an id for a removed player) is
-        # rejected rather than written out. Without a list, accept as given.
+        # When MA's lists are available, only real ids may enter the mappings -
+        # a display name (or an id for a removed player/user) is rejected
+        # rather than written out. Without a list, accept as given. Validate
+        # both before writing either, so a rejected value changes nothing.
         players = ma_control.list_ma_players()
-        known = {player["player_id"] for player in players or []}
-        if player_id and known and player_id not in known:
-            return redirect(url_for("devices_bp.devices_page", error="unknown-player"))
+        known_players = {player["player_id"] for player in players or []}
+        if player_id and known_players and player_id not in known_players:
+            return redirect(url_for(_DEVICES_PAGE, error="unknown-player"))
+        users = ma_control.list_ma_users()
+        known_users = {user["user_id"] for user in users or []}
+        if user_id and known_users and user_id not in known_users:
+            return redirect(url_for(_DEVICES_PAGE, error="unknown-user"))
         device_mapping.set_player_for_device(device_id, player_id or None)
-    return redirect(url_for("devices_bp.devices_page"))
+        device_mapping.set_user_for_device(device_id, user_id or None)
+    return redirect(url_for(_DEVICES_PAGE))

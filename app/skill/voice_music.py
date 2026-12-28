@@ -1,6 +1,7 @@
 """Spoken music selection and queue controls using Music Assistant's APIs."""
 
 import asyncio
+import functools
 import itertools
 import logging
 import re
@@ -9,6 +10,7 @@ import threading
 import time
 import unicodedata
 from contextlib import asynccontextmanager
+from contextvars import ContextVar, copy_context
 from xml.sax.saxutils import escape
 
 import aiohttp
@@ -16,6 +18,7 @@ from ask_sdk_core.dispatch_components import AbstractRequestHandler
 from env_secrets import get_env_secret
 from music_assistant_client import MusicAssistantClient
 from music_assistant_client.exceptions import InvalidServerVersion, TransportError
+from music_assistant_client.helpers import impersonation_arg
 from music_assistant_models.enums import MediaType, QueueOption
 from music_assistant_models.errors import (
     AuthenticationFailed,
@@ -46,6 +49,75 @@ _play_next_lock = threading.Lock()
 _recent_play_next = {}
 
 
+# MA user to impersonate for this Alex request / background worker (issue #133).
+# None keeps the existing shared-token behaviour.
+_ma_user: ContextVar[str | None] = ContextVar("ma_user", default=None)
+
+# Commands on MA 2.11.2 (API schema >= 35) that accept the impersonation
+# `user` argument. Never inject it into favorites/library mutations or
+# players/*: MA silently ignores `user` there, which would execute the command
+# as the shared admin account instead of failing.
+_IMPERSONATED_MUSIC_COMMANDS = frozenset(
+    {
+        "music/search",
+        "music/browse",
+        "music/item",
+        "music/item_by_uri",
+        "music/item_by_name",
+        "music/get_library_item",
+        "music/verify_item_uri",
+        "music/recommendations",
+        "music/recommendations/items",
+    }
+)
+_IMPERSONATED_LIBRARY_KINDS = frozenset(
+    {"tracks", "albums", "artists", "playlists", "audiobooks", "podcasts", "radios"}
+)
+_IMPERSONATED_LIBRARY_SUFFIXES = frozenset(
+    {
+        "library_items",
+        "get",
+        "get_collection",
+        "letter_index",
+        "artist_tracks",
+        "artist_albums",
+    }
+)
+
+
+def _accepts_impersonation(command):
+    if command in _IMPERSONATED_MUSIC_COMMANDS or command.startswith("player_queues/"):
+        return True
+    parts = command.split("/")
+    return (
+        len(parts) == 3
+        and parts[0] == "music"
+        and parts[1] in _IMPERSONATED_LIBRARY_KINDS
+        and parts[2] in _IMPERSONATED_LIBRARY_SUFFIXES
+    )
+
+
+def _attach_impersonation(client):
+    """Add the request's MA user to impersonation-capable commands on `client`.
+
+    Wrapping the instance's send_command reaches every controller method
+    (client.music.*, client.player_queues.*) as well as direct send_command calls.
+    """
+    user = _ma_user.get()
+    if not user:
+        return client
+    original = client.send_command
+
+    @functools.wraps(original)
+    async def send_with_user(command, *args, **kwargs):
+        if _accepts_impersonation(command):
+            kwargs.update(impersonation_arg(getattr(client, "server_info", None), user))
+        return await original(command, *args, **kwargs)
+
+    client.send_command = send_with_user
+    return client
+
+
 @asynccontextmanager
 async def connection():
     server = get_env_secret("MA_API_URL")
@@ -56,7 +128,7 @@ async def connection():
         aiohttp.ClientSession() as session,
         MusicAssistantClient(server, session, token=token) as client,
     ):
-        yield client
+        yield _attach_impersonation(client)
 
 
 def normalized(value):
@@ -481,7 +553,7 @@ async def plan_song_change(player_id, collection, add):
         if track is None or track.media_type != MediaType.TRACK:
             raise ValueError("Please play a song first.")
         saved = await library_copy(client, track)
-    key = (collection, track.uri)
+    key = (_ma_user.get(), collection, track.uri)
     with _song_changes_lock:
         latest = _latest_song_changes.get(key)
         # A change that has not run yet decides what the song will be.
@@ -1156,18 +1228,30 @@ def start_after_answer(player, response, message, work, name="voice-playback"):
 
 def run_after_response(player, name, ticket, work):
     """Change playback in the background unless a newer command supersedes it."""
+    # threading.Thread starts with a fresh ContextVar context; carry the
+    # assigned MA user into the worker so delayed playback uses the same user.
+    context = copy_context()
 
     def run():
-        playback_requests.activate(ticket)
-        try:
-            run_now(work, 90)
-            logger.info("%s finished for %s", name, player)
-        except playback_requests.SupersededPlayback:
-            logger.info("Cancelled superseded %s for %s", name, player)
-        except Exception:
-            logger.exception("Background %s failed for %s", name, player)
+        def in_context():
+            playback_requests.activate(ticket)
+            try:
+                run_now(work, 90)
+                logger.info("%s finished for %s", name, player)
+            except playback_requests.SupersededPlayback:
+                logger.info("Cancelled superseded %s for %s", name, player)
+            except Exception:
+                logger.exception("Background %s failed for %s", name, player)
+
+        context.run(in_context)
 
     threading.Thread(target=run, name=name, daemon=True).start()
+
+
+def _missing_query_message(name):
+    if name == "PlayAudiobookIntent":
+        return "Please say an audiobook or audio drama name."
+    return "Please say a song, artist, album or playlist name."
 
 
 class VoiceMusicHandler(AbstractRequestHandler):
@@ -1182,6 +1266,8 @@ class VoiceMusicHandler(AbstractRequestHandler):
         query = getattr(slot, "value", "") or ""
         device_id = handler_input.request_envelope.context.system.device.device_id
         player = device_mapping.get_player_for_device(device_id)
+        user = device_mapping.get_user_for_device(device_id)
+        _ma_user.set(user)
         response = handler_input.response_builder
         if not player:
             return say(
@@ -1191,9 +1277,7 @@ class VoiceMusicHandler(AbstractRequestHandler):
         if name in RADIO_INTENTS:
             return self._start_radio(response, player, name, query)
         if (name in MUSIC_INTENTS or name == "PlayNextIntent") and not query.strip():
-            if name == "PlayAudiobookIntent":
-                return say(response, "Please say an audiobook or audio drama name.")
-            return say(response, "Please say a song, artist, album or playlist name.")
+            return say(response, _missing_query_message(name))
         if name == "PlayNextIntent":
             return self._play_next(response, player, handler_input, query)
         if name in SONG_INTENTS:
@@ -1245,6 +1329,13 @@ class VoiceMusicHandler(AbstractRequestHandler):
         return say(response, song + " will play next.")
 
     def _change_song(self, response, player, name):
+        if _ma_user.get():
+            # MA 2.11.2 does not accept impersonation on favorites/library
+            # mutations; never silently write to the shared admin account.
+            return say(
+                response,
+                "Changing favorites or the library for an assigned Music Assistant user is not supported yet.",
+            )
         try:
             message, change = run_now(
                 lambda: plan_song_change(player, *SONG_INTENTS[name]), 5

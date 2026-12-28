@@ -223,6 +223,8 @@ Alexa's Custom Skill API only exposes an opaque, per-skill device id in each req
 
 Next, Previous and StartOver route to the mapped MA player. Pause, Stop and Resume retain Alexa-side playback control and also synchronize the mapped MA player when MA control credentials are configured. One-shot echo suppression prevents commands spoken back by the MA `alexa` player provider through `alexapy` from being sent to MA again. Basic playback does not require MA control credentials. Persist `DEVICE_MAPPING_PATH` for standalone deployments; the maintained add-on uses `/data/device_players.json`.
 
+An optional Music Assistant user can also be assigned to each Echo on `/devices`. Voice searches, library reads, recommendations, radio and playback commands for that Echo then impersonate the assigned user (stored as its MA `user_id` in `device_users.json`, no extra tokens), which selects that user's streaming provider context, favorites and listening history. This requires an admin MA API token with `users.impersonate` permission (API schema 35+); an invalid or unauthorized user fails the request instead of falling back to the shared account. Devices without an assigned user keep using the shared token. Music Assistant 2.11.2 does not support impersonation on favorites/library _add/remove_ commands, so those intents are declined for devices with an assigned user.
+
 ### TLS and proxy checks
 
 Use a publicly trusted HTTPS certificate for the skill and stream hosts. Check that Amazon and the Echo can reach these endpoints from outside your LAN. If a proxy's TLS settings prevent connection, allow TLS 1.2 while investigating; the automated add-on checks do not establish compatibility with every TLS/proxy configuration.

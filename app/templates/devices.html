@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% block title %}Device mappings{% endblock %}
 {% block heading %}Device mappings{% endblock %}
-{% block description %}Choose which Music Assistant player each Echo controls.{% endblock %}
+{% block description %}Choose which Music Assistant player each Echo controls, and optionally which MA user its voice requests run as.{% endblock %}
 {% block page_actions %}{% include '_refresh_button.html' %}{% endblock %}
 {% block content %}
 <div class="ma-note" style="margin:0 0 22px">To discover another Echo, say “Alexa, ask Music Assistant for help” on that device, then refresh this page.</div>
@@ -20,6 +20,7 @@
     </div>
     <h2>Echo …{{ device.short_id }}</h2>
     {% if device.player_name %}<p class="ma-small ma-controls">Controls <strong>{{ device.player_name }}</strong></p>{% endif %}
+    {% if device.user_name %}<p class="ma-small ma-controls">Requests as <strong>{{ device.user_name }}</strong></p>{% endif %}
     <p class="ma-small ma-muted ma-deviceline" title="Device {{ device.device_id }}">Device {{ device.device_id }} · Seen {{ device.last_seen }}</p>
     <form method="POST" action="/devices">
       <input type="hidden" name="device_id" value="{{ device.device_id }}" />
@@ -35,6 +36,20 @@
         {% else %}
         <input type="text" name="player_id" value="{{ device.player_id }}" placeholder="MA player_id" />
         <small>Music Assistant's player list is unavailable, so the raw player ID is asked for.</small>
+        {% endif %}
+      </label>
+      <label class="ma-field">Music Assistant user (optional)
+        {% if device.user_options is not none %}
+        <select name="user_id">
+          <option value="">— Shared account —</option>
+          {% for option in device.user_options %}
+          <option value="{{ option.value }}"{{ ' selected' if option.selected else '' }}>{{ option.label }}</option>
+          {% endfor %}
+        </select>
+        <small>Voice requests impersonate this MA user (requires an admin MA API token). Leave unset to use the shared account.</small>
+        {% else %}
+        <input type="text" name="user_id" value="{{ device.user_id }}" placeholder="MA user_id" />
+        <small>Music Assistant's user list is unavailable, so the raw user ID is asked for.</small>
         {% endif %}
       </label>
       <div class="ma-actions"><button class="ma-button ma-primary" type="submit">Save mapping</button></div>
