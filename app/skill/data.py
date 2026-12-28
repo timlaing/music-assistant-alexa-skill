@@ -4,6 +4,7 @@ import math
 import os
 import re
 import sys
+import time
 from contextvars import ContextVar
 from urllib.parse import urlsplit
 
@@ -68,6 +69,26 @@ def _milliseconds(value):
     return int(value)
 
 
+def _timing_age_ms(payload):
+    """Age of MA's timing sample in ms, so a delayed render starts at the right position.
+
+    shared_store.set_ma stamps each push with ``timestamp`` (epoch seconds).
+    Painting an APL screen seconds after MA pushed elapsedMs would otherwise
+    seed the progress clock with an old position and add the render delay as
+    lost playback.
+    """
+    timestamp = payload.get("timestamp")
+    if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
+        return 0
+    try:
+        age = (time.time() - timestamp) * 1000
+    except (OverflowError, OSError, ValueError):
+        return 0
+    if not math.isfinite(age) or age <= 0:
+        return 0
+    return int(age)
+
+
 def _metadata(payload):
     payload = payload or {}
     secondary = " - ".join(
@@ -98,6 +119,7 @@ def _metadata(payload):
         # the APL screen advances elapsed time locally between updates.
         "durationMs": duration,
         "elapsedMs": elapsed,
+        "timingAgeMs": _timing_age_ms(payload),
         "timingStamp": version
         if isinstance(version, int) and not isinstance(version, bool)
         else 0,

@@ -79,6 +79,11 @@ def add_apl(response_builder, start_paused=False):
                 # drives the slider; bounded streams can fall back to event.duration.
                 "durationMs": duration,
                 "elapsedMs": metadata.get("elapsedMs") or 0,
+                # The sample's age keeps a delayed render in sync with playback;
+                # a paused render must not count time spent paused as playback.
+                "timingAgeMs": 0
+                if start_paused
+                else (metadata.get("timingAgeMs") or 0),
                 "timingStamp": metadata.get("timingStamp") or 0,
                 "liveStream": live_stream,
                 # Live/radio has no queue to skip; play/pause stays available.

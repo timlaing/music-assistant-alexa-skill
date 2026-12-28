@@ -73,6 +73,12 @@
           "default": 0
         },
         {
+          "name": "timingAgeMs",
+          "description": "Age of MA's elapsedMs sample in milliseconds at render time; 0 when paused.",
+          "type": "number",
+          "default": 0
+        },
+        {
           "name": "timingStamp",
           "description": "Changes whenever MA pushes fresh track timing; re-anchors the local progress clock.",
           "type": "number",
@@ -103,9 +109,14 @@
               "value": false
             },
             {
+              "name": "timingAnchor",
+              "type": "number",
+              "value": "${Math.min(durationMs > 0 ? durationMs : elapsedMs + timingAgeMs, elapsedMs + timingAgeMs)}"
+            },
+            {
               "name": "videoProgressValue",
               "type": "number",
-              "value": "${elapsedMs}"
+              "value": "${timingAnchor}"
             },
             {
               "name": "mediaTotalMs",
@@ -120,7 +131,7 @@
             {
               "name": "progressAnchor",
               "type": "number",
-              "value": "${elapsedMs}"
+              "value": "${timingAnchor}"
             },
             {
               "name": "anchorTime",
@@ -339,7 +350,7 @@
                           "type": "SetValue",
                           "property": "progressAnchor",
                           "when": "${timingStamp != lastTimingStamp}",
-                          "value": "${elapsedMs}"
+                          "value": "${timingAnchor}"
                         },
                         {
                           "type": "SetValue",
@@ -409,11 +420,6 @@
                         },
                         {
                           "type": "SetValue",
-                          "property": "videoTotalValue",
-                          "value": 0
-                        },
-                        {
-                          "type": "SetValue",
                           "property": "videoProgressValue",
                           "value": 0
                         },
@@ -470,6 +476,12 @@
                                   "when": "${!liveStream}",
                                   "property": "anchorTime",
                                   "value": "${utcTime}"
+                                },
+                                {
+                                  "type": "SetValue",
+                                  "when": "${!liveStream}",
+                                  "property": "videoProgressValue",
+                                  "value": "${sliderThumbPosition}"
                                 }
                               ],
                               "onMoveCommand": [
@@ -574,6 +586,7 @@
         "secondaryText": "${secondaryText}",
         "durationMs": 0,
         "elapsedMs": 0,
+        "timingAgeMs": 0,
         "timingStamp": 0,
         "liveStream": false,
         "audioControlType": "skip",

@@ -29,7 +29,11 @@ def _ms(value):
     """Return a finite, non-negative millisecond value, or None when unusable."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value) or value < 0:
+    try:
+        if not math.isfinite(value) or value < 0:
+            return None
+    except OverflowError:
+        # math.isfinite converts huge ints to float, which can overflow.
         return None
     return int(value)
 

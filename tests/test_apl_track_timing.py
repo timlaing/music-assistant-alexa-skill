@@ -1,5 +1,7 @@
 """Tests for APL slider timing driven by Music Assistant's track duration/position."""
 
+import time
+
 import pytest
 
 import shared_store
@@ -93,6 +95,7 @@ def test_push_url_persists_track_timing(client):
         ({"durationMs": 0, "elapsedMs": 0}, {"elapsedMs": 0}),
         ({"durationMs": True, "elapsedMs": False}, {}),
         ({"durationMs": float("inf"), "elapsedMs": 1000}, {"elapsedMs": 1000}),
+        ({"durationMs": 10**400, "elapsedMs": 10**400}, {}),
     ],
 )
 def test_push_url_ignores_unusable_timing(client, timing, expected):
@@ -143,8 +146,11 @@ def test_add_apl_drives_slider_from_track_timing():
     assert item["sliderType"] == "determinate"
 
     binds = _bind(document)
-    assert binds["videoProgressValue"] == "${elapsedMs}"
-    assert binds["progressAnchor"] == "${elapsedMs}"
+    assert binds["timingAnchor"] == (
+        "${Math.min(durationMs > 0 ? durationMs : elapsedMs + timingAgeMs, elapsedMs + timingAgeMs)}"
+    )
+    assert binds["videoProgressValue"] == "${timingAnchor}"
+    assert binds["progressAnchor"] == "${timingAnchor}"
     assert binds["anchorTime"] == "${utcTime}"
     assert binds["lastTimingStamp"] == "${timingStamp}"
     assert binds["wasPaused"] is False
@@ -190,11 +196,42 @@ def test_add_apl_drives_slider_from_track_timing():
         "mediaTotalMs",
         "lastTimingStamp",
     }
+    assert (
+        next(
+            command["value"]
+            for command in reanchor
+            if command["property"] == "progressAnchor"
+        )
+        == "${timingAnchor}"
+    )
+
+    fail = video["onTrackFail"]
+    assert not [
+        command for command in fail if command.get("property") == "videoTotalValue"
+    ]
+    assert any(
+        command.get("property") == "mediaTotalMs" and command.get("value") == 0
+        for command in fail
+    )
 
     slider = _containers(document)[1]["items"][0]["item"][0]
     assert slider["type"] == "AlexaSlider"
     assert slider["progressValue"] == "${videoProgressValue}"
     assert slider["totalValue"] == "${videoTotalValue}"
+    assert [command["when"] for command in slider["onUpCommand"]] == [
+        "${!liveStream}"
+    ] * 4
+    assert slider["onUpCommand"][0]["command"] == "seek"
+    assert (
+        slider["onUpCommand"][0]["value"]
+        == "${sliderThumbPosition - videoProgressValue}"
+    )
+    assert [
+        command["property"]
+        for command in slider["onUpCommand"]
+        if command["type"] == "SetValue"
+    ] == ["progressAnchor", "anchorTime", "videoProgressValue"]
+    assert slider["onUpCommand"][-1]["value"] == "${sliderThumbPosition}"
 
 
 @pytest.mark.parametrize(
@@ -344,7 +381,7 @@ def test_live_stream_with_ma_timing_shows_track_duration_without_seek():
     slider = _containers(document)[1]["items"][0]["item"][0]
     assert [command["when"] for command in slider["onUpCommand"]] == [
         "${!liveStream}"
-    ] * 3
+    ] * 4
     assert slider["onUpCommand"][0]["command"] == "seek"
     bounded_fallbacks = [
         command
@@ -474,3 +511,100 @@ def test_runtime_visibility_transitions_on_one_rendered_document(monkeypatch):
     assert _property(commands, "AudioPlayerRoot", "sliderType") == "determinate"
     assert _property(commands, "AudioPlayerRoot", "liveStream") is False
     assert _property(commands, "AudioPlayerRoot", "audioControlType") == "skip"
+
+
+def test_timing_age_accounts_for_delayed_render_and_pause():
+    pushed_at = time.time() - 60
+    info = data._metadata(
+        {
+            "streamUrl": STREAM,
+            "durationMs": 395000,
+            "elapsedMs": 22000,
+            "timestamp": pushed_at,
+        }
+    )
+    assert 59000 <= info["timingAgeMs"] <= 61000
+    data._request_info.set(info)
+
+    builder = ResponseFactory()
+    apl.add_apl(builder)
+    item = _directive(builder).document["mainTemplate"]["items"][0]
+    assert 59000 <= item["timingAgeMs"] <= 61000
+    parameters = {
+        param["name"]
+        for param in _directive(builder).document["layouts"]["AudioPlayer"][
+            "parameters"
+        ]
+    }
+    assert "timingAgeMs" in parameters
+
+    # A paused render must not count the time spent paused as playback.
+    paused = ResponseFactory()
+    apl.add_apl(paused, start_paused=True)
+    assert _directive(paused).document["mainTemplate"]["items"][0]["timingAgeMs"] == 0
+
+
+def test_metadata_refresh_updates_timing_age(monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    data._request_info.set(
+        {
+            "durationMs": 395000,
+            "elapsedMs": 22000,
+            "timingAgeMs": 1500,
+            "timingStamp": 5,
+            "liveStream": False,
+        }
+    )
+    builder = ResponseFactory()
+    util.update_apl_metadata(builder)
+    assert _property(_commands(builder), "AudioPlayerRoot", "timingAgeMs") == 1500
+
+
+def test_track_fail_preserves_derived_total_on_same_duration_refresh(monkeypatch):
+    """Removing the videoTotalValue override keeps the bound total after a refresh."""
+    monkeypatch.setenv("ENABLE_APL", "true")
+    shared_store.set_ma(
+        {
+            "streamUrl": STREAM,
+            "title": "Song",
+            "durationMs": 395000,
+            "elapsedMs": 22000,
+        }
+    )
+    builder = ResponseFactory()
+    apl.add_apl(builder)
+    document = _directive(builder).document
+    binds = _bind(document)
+    video = _video(document)
+    assert not [
+        command
+        for command in video["onTrackFail"]
+        if command.get("property") == "videoTotalValue"
+    ]
+    # Simulate the document's videoTotalValue binding after onTrackFail plus a
+    # refresh with unchanged durationMs, liveStream and mediaTotalMs.
+    data._request_info.set(
+        {
+            "durationMs": 395000,
+            "elapsedMs": 22000,
+            "timingStamp": shared_store.get_ma()["version"],
+            "liveStream": False,
+        }
+    )
+    refresh = ResponseFactory()
+    util.update_apl_metadata(refresh)
+    commands = _commands(refresh)
+    duration = _property(commands, "AudioPlayerRoot", "durationMs")
+    live_stream = _property(commands, "AudioPlayerRoot", "liveStream")
+    media_total = 0  # onTrackFail reset mediaTotalMs
+    assert binds["videoTotalValue"] == (
+        "${durationMs > 0 ? durationMs : (liveStream ? 0 : mediaTotalMs)}"
+    )
+    total = duration if duration > 0 else (0 if live_stream else media_total)
+    assert total == 395000
+
+
+def test_oversized_timing_values_do_not_break_alexa_push():
+    from music_assistant_api import ma_routes
+
+    assert ma_routes.track_timing({"durationMs": 10**400, "elapsedMs": 10**400}) == {}

@@ -424,6 +424,12 @@ def _apl_timing_commands(info):
         {
             "type": "SetValue",
             "componentId": "AudioPlayerRoot",
+            "property": "timingAgeMs",
+            "value": info.get("timingAgeMs") or 0,
+        },
+        {
+            "type": "SetValue",
+            "componentId": "AudioPlayerRoot",
             "property": "timingStamp",
             "value": info.get("timingStamp") or 0,
         },
