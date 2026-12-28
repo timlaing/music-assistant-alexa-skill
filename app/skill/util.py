@@ -405,6 +405,7 @@ def _apl_timing_commands(info):
         return []
     duration = info.get("durationSeconds") or 0
     elapsed = info.get("elapsedSeconds") or 0
+    live_stream = bool(info.get("liveStream"))
     return [
         {
             "type": "SetValue",
@@ -427,8 +428,14 @@ def _apl_timing_commands(info):
         {
             "type": "SetValue",
             "componentId": "AudioPlayerRoot",
+            "property": "liveStream",
+            "value": live_stream,
+        },
+        {
+            "type": "SetValue",
+            "componentId": "AudioPlayerRoot",
             "property": "sliderType",
-            "value": "determinate" if duration > 0 else "indeterminate",
+            "value": data._slider_type(live_stream, duration),
         },
         {
             "type": "SetValue",

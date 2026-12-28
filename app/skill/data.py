@@ -5,6 +5,7 @@ import os
 import re
 import sys
 from contextvars import ContextVar
+from urllib.parse import urlsplit
 
 # Fuege /app/src/ zum Python-Pfad hinzu
 _app_src = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,6 +39,20 @@ MA_COMMAND_FAILED_MSG = _("Sorry, I could not reach Music Assistant to skip the 
 
 _request_info = ContextVar("playback_metadata", default=None)
 
+# MA serves these paths with an unbounded Content-Length; ExoPlayer reports a
+# bogus multi-hour duration from the 0xFFFFFFFF WAV header for them.
+LIVE_STREAM_SEGMENTS = ("/flow/", "/source/", "/pluginsource/", "/announcement/")
+
+
+def _is_live_stream(url):
+    path = urlsplit(url or "").path.lower()
+    return any(segment in path for segment in LIVE_STREAM_SEGMENTS)
+
+
+def _slider_type(live_stream, duration):
+    """Track timing or a bounded stream gives a determinate; otherwise indeterminate."""
+    return "determinate" if duration > 0 or not live_stream else "indeterminate"
+
 
 def _seconds(value):
     """Convert MA's millisecond timing to APL seconds, defaulting to 0."""
@@ -60,6 +75,7 @@ def _metadata(payload):
     if duration:
         elapsed = min(elapsed, duration)
     version = payload.get("version")
+    live_stream = _is_live_stream(url)
     return {
         "audioSources": url,
         "backgroundImageSource": image,
@@ -76,6 +92,8 @@ def _metadata(payload):
         "timingStamp": version
         if isinstance(version, int) and not isinstance(version, bool)
         else 0,
+        "liveStream": live_stream,
+        "sliderType": _slider_type(live_stream, duration),
     }
 
 

@@ -72,12 +72,14 @@ def add_apl(response_builder, start_paused=False):
                 "headerSubtitle": metadata.get("headerSubtitle", ""),
                 "primaryText": metadata.get("primaryText", ""),
                 "secondaryText": metadata.get("secondaryText", ""),
-                # MA's track timing (not the unbounded flow stream's event.duration)
-                # drives the slider; without a duration, show the indeterminate bar.
+                # MA's track timing (not the unbounded live stream's event.duration)
+                # drives the slider; bounded streams can fall back to event.duration.
                 "durationSeconds": duration,
                 "elapsedSeconds": metadata.get("elapsedSeconds") or 0,
                 "timingStamp": metadata.get("timingStamp") or 0,
-                "sliderType": "determinate" if duration > 0 else "indeterminate",
+                "liveStream": bool(metadata.get("liveStream")),
+                "sliderType": metadata.get("sliderType")
+                or ("determinate" if duration > 0 else "indeterminate"),
             }
         )
     except (KeyError, IndexError):

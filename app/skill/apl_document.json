@@ -77,6 +77,12 @@
           "description": "Changes whenever MA pushes fresh track timing; re-anchors the local progress clock.",
           "type": "number",
           "default": 0
+        },
+        {
+          "name": "liveStream",
+          "description": "True for MA's unbounded live stream paths, where ControlMedia seek is disabled.",
+          "type": "boolean",
+          "default": false
         }
       ],
       "item": [
@@ -276,6 +282,12 @@
                           "type": "SetValue",
                           "property": "anchorTime",
                           "value": "${utcTime}"
+                        },
+                        {
+                          "type": "SetValue",
+                          "when": "${!liveStream && durationSeconds <= 0}",
+                          "property": "videoTotalValue",
+                          "value": "${event.duration}"
                         }
                       ],
                       "onPause": [
@@ -323,8 +335,14 @@
                         },
                         {
                           "type": "SetValue",
+                          "when": "${!liveStream && durationSeconds <= 0}",
+                          "property": "videoTotalValue",
+                          "value": "${event.duration}"
+                        },
+                        {
+                          "type": "SetValue",
                           "property": "videoProgressValue",
-                          "value": "${event.paused ? videoProgressValue : (durationSeconds > 0 ? Math.min(durationSeconds, Math.max(0, progressAnchor + (utcTime - anchorTime) / 1000)) : 0)}"
+                          "value": "${event.paused ? videoProgressValue : (durationSeconds > 0 ? Math.min(durationSeconds, Math.max(0, progressAnchor + (utcTime - anchorTime) / 1000)) : (liveStream ? 0 : event.currentTime))}"
                         }
                       ],
                       "onTrackFail": [
@@ -371,17 +389,20 @@
                               "onUpCommand": [
                                 {
                                   "type": "ControlMedia",
+                                  "when": "${!liveStream}",
                                   "componentId": "videoPlayer",
                                   "command": "seek",
                                   "value": "${sliderThumbPosition - videoProgressValue}"
                                 },
                                 {
                                   "type": "SetValue",
+                                  "when": "${!liveStream}",
                                   "property": "progressAnchor",
                                   "value": "${sliderThumbPosition}"
                                 },
                                 {
                                   "type": "SetValue",
+                                  "when": "${!liveStream}",
                                   "property": "anchorTime",
                                   "value": "${utcTime}"
                                 }
@@ -466,6 +487,7 @@
         "durationSeconds": 0,
         "elapsedSeconds": 0,
         "timingStamp": 0,
+        "liveStream": false,
         "sliderType": "indeterminate"
       }
     ]
