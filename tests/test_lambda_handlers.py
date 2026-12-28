@@ -518,6 +518,7 @@ def test_localization_interceptor_keeps_empty_messages_empty(locale, monkeypatch
     # The committed catalog must really be loaded, or the test proves nothing:
     # NullTranslations (fallback) also returns "" for "".
     assert _(data.UNHANDLED_MSG) != data.UNHANDLED_MSG
+    assert _(data.CANNOT_SKIP_MSG) != data.CANNOT_SKIP_MSG
     assert _(data.STOP_MSG) == ""
     assert _(data.WELCOME_MSG) == ""
 

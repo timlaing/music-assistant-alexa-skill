@@ -87,6 +87,10 @@
         },
         {
           "name": "AMAZON.StartOverIntent"
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
         }
       ],
       "types": []

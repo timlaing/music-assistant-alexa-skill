@@ -30,11 +30,11 @@
         },
         {
           "name": "AMAZON.CancelIntent",
-          "samples": ["annuleren", "laat maar", "vergeet het"]
+          "samples": []
         },
         {
           "name": "AMAZON.FallbackIntent",
-          "samples": ["ik weet het niet", "dat is het niet"]
+          "samples": []
         },
         {
           "name": "AMAZON.HelpIntent",
@@ -42,106 +42,99 @@
         },
         {
           "name": "AMAZON.LoopOffIntent",
-          "samples": ["herhalen uit", "stop met herhalen"]
+          "samples": []
         },
         {
           "name": "AMAZON.LoopOnIntent",
-          "samples": ["herhaal", "herhalen aan", "in herhaling afspelen"]
+          "samples": []
         },
         {
           "name": "AMAZON.NextIntent",
-          "samples": ["volgende", "overslaan", "naar de volgende"]
+          "samples": []
         },
         {
           "name": "AMAZON.NoIntent",
-          "samples": ["nee", "nee bedankt"]
+          "samples": []
         },
         {
           "name": "AMAZON.PauseIntent",
-          "samples": ["pauze", "pauzeer"]
+          "samples": []
         },
         {
           "name": "AMAZON.PreviousIntent",
-          "samples": ["vorige", "ga terug"]
+          "samples": []
         },
         {
           "name": "AMAZON.RepeatIntent",
-          "samples": ["herhaal", "zeg nog eens", "herhaal dat"]
+          "samples": []
         },
         {
           "name": "AMAZON.ResumeIntent",
-          "samples": ["hervatten", "doorgaan"]
+          "samples": []
         },
         {
           "name": "AMAZON.SelectIntent",
-          "samples": [
-            "selecteer dit item",
-            "kies deze optie",
-            "toon de eerste optie"
-          ]
+          "samples": []
         },
         {
           "name": "AMAZON.SendToPhoneIntent",
-          "samples": [
-            "stuur naar mijn telefoon",
-            "stuur de link naar mijn mobiel"
-          ]
+          "samples": []
         },
         {
           "name": "AMAZON.ShuffleOffIntent",
-          "samples": ["willekeurig uit", "stop met shuffelen"]
+          "samples": []
         },
         {
           "name": "AMAZON.ShuffleOnIntent",
-          "samples": ["shuffle", "willekeurig afspelen"]
+          "samples": []
         },
         {
           "name": "AMAZON.StartOverIntent",
-          "samples": ["opnieuw", "opnieuw vanaf het begin"]
+          "samples": []
         },
         {
           "name": "AMAZON.StopIntent",
-          "samples": ["stop", "stoppen", "afsluiten"]
+          "samples": []
         },
         {
           "name": "AMAZON.YesIntent",
-          "samples": ["ja", "oké"]
+          "samples": []
         },
         {
           "name": "AMAZON.ScrollUpIntent",
-          "samples": ["scroll omhoog", "naar boven scrollen"]
+          "samples": []
         },
         {
           "name": "AMAZON.ScrollLeftIntent",
-          "samples": ["scroll naar links"]
+          "samples": []
         },
         {
           "name": "AMAZON.ScrollDownIntent",
-          "samples": ["scroll omlaag", "naar beneden scrollen"]
+          "samples": []
         },
         {
           "name": "AMAZON.ScrollRightIntent",
-          "samples": ["scroll naar rechts"]
+          "samples": []
         },
         {
           "name": "AMAZON.PageUpIntent",
-          "samples": ["vorige pagina", "pagina omhoog"]
+          "samples": []
         },
         {
           "name": "AMAZON.PageDownIntent",
-          "samples": ["volgende pagina", "pagina omlaag"]
+          "samples": []
         },
         {
           "name": "AMAZON.MoreIntent",
-          "samples": ["meer", "toon meer"]
+          "samples": []
         },
         {
           "name": "AMAZON.NavigateHomeIntent",
-          "samples": ["ga naar start", "naar het startscherm"]
+          "samples": []
         },
         {
           "name": "AMAZON.NavigateSettingsIntent",
-          "samples": ["open instellingen", "ga naar instellingen"]
+          "samples": []
         }
       ],
       "types": []

@@ -27,15 +27,21 @@
           "intent": "AMAZON.NextIntent",
           "utterances": ["siguiente", "saltar", "próxima canción"]
         },
-        { "intent": "AMAZON.NoIntent", "utterances": ["no", "no gracias"] },
-        { "intent": "AMAZON.PauseIntent", "utterances": ["pausa", "pausar"] },
+        {
+          "intent": "AMAZON.NoIntent",
+          "utterances": ["no", "no gracias"]
+        },
+        {
+          "intent": "AMAZON.PauseIntent",
+          "utterances": ["pausa", "pausar"]
+        },
         {
           "intent": "AMAZON.PreviousIntent",
           "utterances": ["anterior", "regresar"]
         },
         {
           "intent": "AMAZON.RepeatIntent",
-          "utterances": ["repite eso", "otra vez", "repetir"]
+          "utterances": ["repite eso", "otra vez", "repite"]
         },
         {
           "intent": "AMAZON.ResumeIntent",
@@ -69,7 +75,10 @@
           "intent": "AMAZON.StopIntent",
           "utterances": ["detener", "para", "salir"]
         },
-        { "intent": "AMAZON.YesIntent", "utterances": ["sí", "claro"] },
+        {
+          "intent": "AMAZON.YesIntent",
+          "utterances": ["sí", "claro"]
+        },
         {
           "intent": "AMAZON.ScrollUpIntent",
           "utterances": ["desplazar hacia arriba"]
@@ -86,8 +95,14 @@
           "intent": "AMAZON.ScrollRightIntent",
           "utterances": ["desplazar a la derecha"]
         },
-        { "intent": "AMAZON.PageUpIntent", "utterances": ["página arriba"] },
-        { "intent": "AMAZON.PageDownIntent", "utterances": ["página abajo"] },
+        {
+          "intent": "AMAZON.PageUpIntent",
+          "utterances": ["página arriba"]
+        },
+        {
+          "intent": "AMAZON.PageDownIntent",
+          "utterances": ["página abajo"]
+        },
         {
           "intent": "AMAZON.MoreIntent",
           "utterances": ["más", "muéstrame más"]

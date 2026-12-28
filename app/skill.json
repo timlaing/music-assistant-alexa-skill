@@ -5,117 +5,117 @@
         "en-US": {
           "summary": "Listen to My Radio, less bla bla bla, more la la la.",
           "examplePhrases": [
-            "Alexa, open My Radio",
-            "Alexa, play My Radio",
-            "Alexa, ask My Radio to play"
+            "Alexa, open music assistant",
+            "Alexa, play music assistant",
+            "Alexa, ask music assistant to play audio"
           ],
           "keywords": ["music", "streaming", "radio"],
           "name": "My Radio",
-          "description": "Listen to My Radio, with less bla bla bla, and more la la la.\n\nMy Radio provides a high quality sound 24/7 with the best music.\n\nTo start, just say \"Alexa, launch My Radio\" or \"Alexa, play my radio\" to start the radio\".\n\nAt anytime, you can stop the radio by saying \"Alexa, stop\"",
+          "description": "Listen to My Radio, with less bla bla bla, and more la la la.\n\nMy Radio provides a high quality sound 24/7 with the best music.\n\nTo start, just say \"Alexa, open music assistant\" or \"Alexa, ask music assistant to play audio\".\n\nAt anytime, you can stop the radio by saying \"Alexa, stop\"",
           "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
           "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
         },
         "en-GB": {
           "summary": "Listen to My Radio, less bla bla bla, more la la la.",
           "examplePhrases": [
-            "Alexa, open My Radio",
-            "Alexa, play My Radio",
-            "Alexa, ask My Radio to play"
+            "Alexa, open music assistant",
+            "Alexa, play music assistant",
+            "Alexa, ask music assistant to play audio"
           ],
           "keywords": ["music", "streaming", "radio"],
           "name": "My Radio",
-          "description": "Listen to My Radio, with less bla bla bla, and more la la la.\n\nMy Radio provides a high quality sound 24/7 with the best music.\n\nTo start, just say \"Alexa, launch My Radio\" or \"Alexa, play my radio\" to start the radio\".\n\nAt anytime, you can stop the radio by saying \"Alexa, stop\"",
+          "description": "Listen to My Radio, with less bla bla bla, and more la la la.\n\nMy Radio provides a high quality sound 24/7 with the best music.\n\nTo start, just say \"Alexa, open music assistant\" or \"Alexa, ask music assistant to play audio\".\n\nAt anytime, you can stop the radio by saying \"Alexa, stop\"",
           "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
           "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
         },
         "en-IN": {
           "summary": "Listen to My Radio, less bla bla bla, more la la la.",
           "examplePhrases": [
-            "Alexa, open My Radio",
-            "Alexa, play My Radio",
-            "Alexa, ask My Radio to play"
+            "Alexa, open music assistant",
+            "Alexa, play music assistant",
+            "Alexa, ask music assistant to play audio"
           ],
           "keywords": ["music", "streaming", "radio"],
           "name": "My Radio",
-          "description": "Listen to My Radio, with less bla bla bla, and more la la la.\n\nMy Radio provides a high quality sound 24/7 with the best music.\n\nTo start, just say \"Alexa, launch My Radio\" or \"Alexa, play my radio\" to start the radio\".\n\nAt anytime, you can stop the radio by saying \"Alexa, stop\"",
+          "description": "Listen to My Radio, with less bla bla bla, and more la la la.\n\nMy Radio provides a high quality sound 24/7 with the best music.\n\nTo start, just say \"Alexa, open music assistant\" or \"Alexa, ask music assistant to play audio\".\n\nAt anytime, you can stop the radio by saying \"Alexa, stop\"",
           "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
           "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
         },
         "en-CA": {
           "summary": "Listen to My Radio, less bla bla bla, more la la la.",
           "examplePhrases": [
-            "Alexa, open My Radio",
-            "Alexa, play My Radio",
-            "Alexa, ask My Radio to play"
+            "Alexa, open music assistant",
+            "Alexa, play music assistant",
+            "Alexa, ask music assistant to play audio"
           ],
           "keywords": ["music", "streaming", "radio"],
           "name": "My Radio",
-          "description": "Listen to My Radio, with less bla bla bla, and more la la la.\n\nMy Radio provides a high quality sound 24/7 with the best music.\n\nTo start, just say \"Alexa, launch My Radio\" or \"Alexa, play my radio\" to start the radio\".\n\nAt anytime, you can stop the radio by saying \"Alexa, stop\"",
+          "description": "Listen to My Radio, with less bla bla bla, and more la la la.\n\nMy Radio provides a high quality sound 24/7 with the best music.\n\nTo start, just say \"Alexa, open music assistant\" or \"Alexa, ask music assistant to play audio\".\n\nAt anytime, you can stop the radio by saying \"Alexa, stop\"",
           "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
           "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
         },
         "en-AU": {
           "summary": "Listen to My Radio, less bla bla bla, more la la la.",
           "examplePhrases": [
-            "Alexa, open My Radio",
-            "Alexa, play My Radio",
-            "Alexa, ask My Radio to play"
+            "Alexa, open music assistant",
+            "Alexa, play music assistant",
+            "Alexa, ask music assistant to play audio"
           ],
           "keywords": ["music", "streaming", "radio"],
           "name": "My Radio",
-          "description": "Listen to My Radio, with less bla bla bla, and more la la la.\n\nMy Radio provides a high quality sound 24/7 with the best music.\n\nTo start, just say \"Alexa, launch My Radio\" or \"Alexa, play my radio\" to start the radio\".\n\nAt anytime, you can stop the radio by saying \"Alexa, stop\"",
+          "description": "Listen to My Radio, with less bla bla bla, and more la la la.\n\nMy Radio provides a high quality sound 24/7 with the best music.\n\nTo start, just say \"Alexa, open music assistant\" or \"Alexa, ask music assistant to play audio\".\n\nAt anytime, you can stop the radio by saying \"Alexa, stop\"",
           "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
           "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
         },
         "fr-FR": {
           "summary": "Ecoutez Ma Radio, moins de bla bla, plus de la la la.",
           "examplePhrases": [
-            "Alexa, ouvre Ma Radio",
-            "Alexa, lance Ma Radio",
-            "Alexa, demande à Ma Radio de démarrer"
+            "Alexa, ouvre music assistant",
+            "Alexa, lance music assistant",
+            "Alexa, joue music assistant"
           ],
           "keywords": ["musique", "direct", "radio"],
           "name": "Ma Radio",
-          "description": "Ecoutez Ma Radio, moins de bla bla, plus de la la la\n\nMa Radio vous donne le meilleur son, 24h sur 24h\n\nPour démarrer, dites juste : \"Alexa, lance Ma Radio\" ou \"Alexa, démarre ma radio\"\".\n\nA n'importe quel moment, vous pouvez dire \"Alexa, stop\" pour arrêter.",
+          "description": "Ecoutez Ma Radio, moins de bla bla, plus de la la la\n\nMa Radio vous donne le meilleur son, 24h sur 24h\n\nPour démarrer, dites juste : \"Alexa, ouvre music assistant\" ou \"Alexa, lance music assistant\".\n\nA n'importe quel moment, vous pouvez dire \"Alexa, stop\" pour arrêter.",
           "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
           "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
         },
         "fr-CA": {
           "summary": "Ecoutez Ma Radio, moins de bla bla, plus de la la la.",
           "examplePhrases": [
-            "Alexa, ouvre Ma Radio",
-            "Alexa, lance Ma Radio",
-            "Alexa, demande à Ma Radio de démarrer"
+            "Alexa, ouvre music assistant",
+            "Alexa, lance music assistant",
+            "Alexa, joue music assistant"
           ],
           "keywords": ["musique", "direct", "radio"],
           "name": "Ma Radio",
-          "description": "Ecoutez Ma Radio, moins de bla bla, plus de la la la\n\nMa Radio vous donne le meilleur son, 24h sur 24h\n\nPour démarrer, dites juste : \"Alexa, lance Ma Radio\" ou \"Alexa, démarre ma radio\"\".\n\nA n'importe quel moment, vous pouvez dire \"Alexa, stop\" pour arrêter.",
+          "description": "Ecoutez Ma Radio, moins de bla bla, plus de la la la\n\nMa Radio vous donne le meilleur son, 24h sur 24h\n\nPour démarrer, dites juste : \"Alexa, ouvre music assistant\" ou \"Alexa, lance music assistant\".\n\nA n'importe quel moment, vous pouvez dire \"Alexa, stop\" pour arrêter.",
           "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
           "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
         },
         "es-ES": {
           "summary": "Escucha Mi Radio",
           "examplePhrases": [
-            "Alexa, abre mi radio",
-            "Alexa, pide a mi radio poner la radio",
-            "Alexa, pide a mi radio reproducir"
+            "Alexa, abre music assistant",
+            "Alexa, pide a music assistant poner la radio",
+            "Alexa, pide a music assistant reproducir"
           ],
           "keywords": ["música", "reproducir radio", "radio"],
           "name": "Mi Radio",
-          "description": "Escucha Mi Radio.\n\nPara empezar, solo tienes que decir \"Alexa, abre mi radio\" o \"Alexa, pide a mi radio poner la radio\".\n\nEn cualquier momento, tu puedes parar la radio diciendo \"Alexa, para\"",
+          "description": "Escucha Mi Radio.\n\nPara empezar, solo tienes que decir \"Alexa, abre music assistant\" o \"Alexa, pide a music assistant poner la radio\".\n\nEn cualquier momento, tu puedes parar la radio diciendo \"Alexa, para\"",
           "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
           "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
         },
         "es-MX": {
           "summary": "Escucha Mi Radio",
           "examplePhrases": [
-            "Alexa, abre mi radio",
-            "Alexa, pide a mi radio poner la radio",
-            "Alexa, pide a mi radio reproducir"
+            "Alexa, abre music assistant",
+            "Alexa, pide a music assistant poner la radio",
+            "Alexa, pide a music assistant reproducir"
           ],
           "keywords": ["música", "reproducir radio", "radio"],
           "name": "Mi Radio",
-          "description": "Escucha Mi Radio.\n\nPara empezar, solo tienes que decir \"Alexa, abre mi radio\" o \"Alexa, pide a mi radio poner la radio\".\n\nEn cualquier momento, tu puedes parar la radio diciendo \"Alexa, para\"",
+          "description": "Escucha Mi Radio.\n\nPara empezar, solo tienes que decir \"Alexa, abre music assistant\" o \"Alexa, pide a music assistant poner la radio\".\n\nEn cualquier momento, tu puedes parar la radio diciendo \"Alexa, para\"",
           "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
           "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
         },
@@ -135,52 +135,52 @@
         "it-IT": {
           "summary": "Ascolta la mia radio.",
           "examplePhrases": [
-            "Alexa, apri la mia radio",
-            "Alexa, chiedi a la mia radio di avviare la radio",
-            "Alexa, chiedi a la mia radio di giocare"
+            "Alexa, apri music assistant",
+            "Alexa, chiedi a music assistant di avviare la radio",
+            "Alexa, chiedi a music assistant di riprodurre audio"
           ],
           "keywords": ["musica", "live", "radio"],
           "name": "La Mia Radio",
-          "description": "Ascolta La Mia Radio.\n\nPer iniziare, basta dire \"Alexa, apri La Mia Radio\" o \"Alexa, chiedi a la mia radio di avviare la radio\".\n\nIn qualsiasi momento, puoi interrompere la radio dicendo \"Alexa, basta\"",
+          "description": "Ascolta La Mia Radio.\n\nPer iniziare, basta dire \"Alexa, apri music assistant\" o \"Alexa, chiedi a music assistant di avviare la radio\".\n\nIn qualsiasi momento, puoi interrompere la radio dicendo \"Alexa, basta\"",
           "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
           "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
         },
         "pt-BR": {
           "summary": "Ouça Minha Rádio.",
           "examplePhrases": [
-            "Alexa, abra minha rádio",
-            "Alexa, peça para minha rádio tocar",
-            "Alexa, toque minha rádio"
+            "Alexa, abra music assistant",
+            "Alexa, peça para music assistant tocar",
+            "Alexa, toque music assistant"
           ],
           "keywords": ["música", "streaming", "rádio"],
           "name": "Minha Rádio",
-          "description": "Ouça Minha Rádio.\n\nPara começar, basta dizer \"Alexa, abra Minha Rádio\" ou \"Alexa, peça para minha rádio tocar\".\n\nA qualquer momento, você pode parar a rádio dizendo \"Alexa, pare\"",
+          "description": "Ouça Minha Rádio.\n\nPara começar, basta dizer \"Alexa, abra music assistant\" ou \"Alexa, peça para music assistant tocar\".\n\nA qualquer momento, você pode parar a rádio dizendo \"Alexa, pare\"",
           "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
           "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
         },
         "de-DE": {
           "summary": "Höre Mein Radio — einfach einschalten und genießen.",
           "examplePhrases": [
-            "Alexa, öffne Mein Radio",
-            "Alexa, spiele Mein Radio",
-            "Alexa, bitte Mein Radio starten"
+            "Alexa, öffne music assistant",
+            "Alexa, spiele music assistant",
+            "Alexa, sag music assistant spiele audio"
           ],
           "keywords": ["Musik", "Streaming", "Radio"],
           "name": "Mein Radio",
-          "description": "Höre Mein Radio — hochwertiger Sound rund um die Uhr.\n\nZum Starten sag einfach: \"Alexa, öffne Mein Radio\" oder \"Alexa, bitte Mein Radio spielen\".\n\nDu kannst die Wiedergabe jederzeit mit \"Alexa, stop\" beenden.",
+          "description": "Höre Mein Radio — hochwertiger Sound rund um die Uhr.\n\nZum Starten sag einfach: \"Alexa, öffne music assistant\" oder \"Alexa, sag music assistant spiele audio\".\n\nDu kannst die Wiedergabe jederzeit mit \"Alexa, stop\" beenden.",
           "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
           "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
         },
         "nl-NL": {
           "summary": "Luister naar je eigen radio, minder gepraat, meer muziek.",
           "examplePhrases": [
-            "Alexa, open mijn radio",
-            "Alexa, speel mijn radio",
-            "Alexa, vraag mijn radio om te starten"
+            "Alexa, open music assistant",
+            "Alexa, speel music assistant",
+            "Alexa, vraag music assistant speel muziek"
           ],
           "keywords": ["muziek", "streaming", "radio"],
           "name": "Mijn Radio",
-          "description": "Luister naar je eigen radio, minder gepraat, meer muziek.\n\nStarten zeg je gewoon: \"Alexa, open mijn radio\" of \"Alexa, speel mijn radio\".\n\nDe radio stop je op elk moment met \"Alexa, stop\".",
+          "description": "Luister naar je eigen radio, minder gepraat, meer muziek.\n\nStarten zeg je gewoon: \"Alexa, open music assistant\" of \"Alexa, vraag music assistant speel muziek\".\n\nDe radio stop je op elk moment met \"Alexa, stop\".",
           "smallIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_108x108.png",
           "largeIconUri": "https://raw.githubusercontent.com/timlaing/music-assistant-alexa-skill/main/assets/icons/ma_512x512.png"
         }

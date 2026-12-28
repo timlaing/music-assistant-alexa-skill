@@ -869,6 +869,27 @@ def test_package_at_root_and_bundled_invocation(deployment):
     assert invocation == "music assistant"
 
 
+def test_new_skill_keeps_localized_example_phrases(deployment, monkeypatch):
+    monkeypatch.setenv("LOCALE", "de-DE")
+    files = {
+        "skill.json": (APP_DIR / "skill.json").read_bytes(),
+        "interactionModels/custom/de-DE.json": b"{}",
+    }
+    prepared, manifest, _ = configure_package(files, "skill.json", settings(), False)
+    entry = manifest["publishingInformation"]["locales"]["de-DE"]
+    phrases = entry["examplePhrases"]
+    assert all("music assistant" in phrase for phrase in phrases)
+    assert "Alexa, öffne music assistant" in phrases
+    assert "Alexa, sag music assistant spiele audio" in phrases
+    model = json.loads(prepared["interactionModels/custom/de-DE.json"])
+    samples = next(
+        intent["samples"]
+        for intent in model["interactionModel"]["languageModel"]["intents"]
+        if intent["name"] == "PlayAudio"
+    )
+    assert "spiele audio" in samples
+
+
 def test_corrupt_uploaded_model_cannot_report_success(deployment):
     manager, amazon = deployment
     original = amazon.request

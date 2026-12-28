@@ -27,15 +27,21 @@
           "intent": "AMAZON.NextIntent",
           "utterances": ["volgende", "overslaan", "naar de volgende"]
         },
-        { "intent": "AMAZON.NoIntent", "utterances": ["nee", "nee bedankt"] },
-        { "intent": "AMAZON.PauseIntent", "utterances": ["pauze", "pauzeer"] },
+        {
+          "intent": "AMAZON.NoIntent",
+          "utterances": ["nee", "nee bedankt"]
+        },
+        {
+          "intent": "AMAZON.PauseIntent",
+          "utterances": ["pauze", "pauzeer"]
+        },
         {
           "intent": "AMAZON.PreviousIntent",
           "utterances": ["vorige", "ga terug"]
         },
         {
           "intent": "AMAZON.RepeatIntent",
-          "utterances": ["herhaal", "zeg nog eens", "herhaal dat"]
+          "utterances": ["zeg nog eens", "herhaal dat"]
         },
         {
           "intent": "AMAZON.ResumeIntent",
@@ -72,7 +78,10 @@
           "intent": "AMAZON.StopIntent",
           "utterances": ["stop", "stoppen", "afsluiten"]
         },
-        { "intent": "AMAZON.YesIntent", "utterances": ["ja", "oké"] },
+        {
+          "intent": "AMAZON.YesIntent",
+          "utterances": ["ja", "oké"]
+        },
         {
           "intent": "AMAZON.ScrollUpIntent",
           "utterances": ["scroll omhoog", "naar boven scrollen"]
@@ -97,7 +106,10 @@
           "intent": "AMAZON.PageDownIntent",
           "utterances": ["volgende pagina", "pagina omlaag"]
         },
-        { "intent": "AMAZON.MoreIntent", "utterances": ["meer", "toon meer"] },
+        {
+          "intent": "AMAZON.MoreIntent",
+          "utterances": ["meer", "toon meer"]
+        },
         {
           "intent": "AMAZON.NavigateHomeIntent",
           "utterances": ["ga naar start", "naar het startscherm"]

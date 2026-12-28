@@ -104,3 +104,48 @@ def test_built_in_prefixes_address_the_invocation():
         prefix = _built_in(locale)["invocationName"] or ""
         assert prefix, f"{locale}: empty built-in invocation prefix"
         assert verification._names_invocation(prefix, INVOCATION), locale
+
+
+def test_every_locale_declares_fallback_intent():
+    # Amazon supports AMAZON.FallbackIntent in every custom-skill locale.
+    for locale in _locales():
+        intents = _model(locale)["intents"]
+        fallback = [i for i in intents if i["name"] == "AMAZON.FallbackIntent"]
+        assert len(fallback) == 1, locale
+        assert fallback[0].get("samples", []) == [], locale
+
+
+def test_audioplayer_models_do_not_extend_builtin_intents():
+    # With AUDIO_PLAYER enabled, Amazon forbids custom utterances on standard
+    # playback-control intents; AMAZON.SelectIntent is never extendable.
+    for locale in _locales():
+        extended = [
+            i["name"]
+            for i in _model(locale)["intents"]
+            if i["name"].startswith("AMAZON.")
+            and i["name"] != "AMAZON.HelpIntent"
+            and i.get("samples")
+        ]
+        assert not extended, f"{locale}: {extended}"
+
+
+def test_sample_utterances_are_unique_per_model():
+    for locale in _locales():
+        seen = {}
+        for intent in _model(locale)["intents"]:
+            for sample in intent.get("samples", []):
+                assert sample not in seen, (
+                    f"{locale}: {sample!r} in {seen[sample]} and {intent['name']}"
+                )
+                seen[sample] = intent["name"]
+
+
+def test_built_in_utterances_are_unique_per_model():
+    for locale in _locales():
+        seen = {}
+        for intent in _built_in(locale)["intents"]:
+            for utterance in intent.get("utterances", []):
+                assert utterance not in seen, (
+                    f"{locale}: {utterance!r} in {seen[utterance]} and {intent['intent']}"
+                )
+                seen[utterance] = intent["intent"]

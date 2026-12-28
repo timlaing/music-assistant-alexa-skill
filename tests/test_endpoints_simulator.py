@@ -44,6 +44,43 @@ def test_simulator_api_lists_model_intents(client):
     assert "AMAZON.HelpIntent" in intent_names or payload["intents"] == []
 
 
+def test_simulator_api_uses_selected_locale_model(client):
+    payload = client.get("/simulator/api?locale=de-DE", headers=AUTH).json
+    samples = next(
+        intent["samples"]
+        for intent in payload["intents"]
+        if intent["name"] == "PlayAudio"
+    )
+    assert "spiele mein radio" in samples
+    assert "play my radio" not in samples
+
+
+def test_simulator_api_rejects_unknown_or_unsafe_locale(client):
+    for locale in ("xx-XX", "../en-US"):
+        payload = client.get(
+            "/simulator/api", query_string={"locale": locale}, headers=AUTH
+        ).json
+        samples = next(
+            intent["samples"]
+            for intent in payload["intents"]
+            if intent["name"] == "PlayAudio"
+        )
+        assert "play my radio" in samples
+
+
+def test_model_path_falls_back_to_first_model_without_en_us(tmp_path, monkeypatch):
+    models = tmp_path / "app" / "models"
+    models.mkdir(parents=True)
+    (models / "de-DE.json").write_text("{}")
+    (models / "fr-FR.json").write_text("{}")
+    monkeypatch.setattr(
+        simulator, "__file__", str(tmp_path / "app" / "endpoints" / "simulator.py")
+    )
+    assert simulator._model_path("fr-FR").name == "fr-FR.json"
+    assert simulator._model_path("en-US").name == "de-DE.json"
+    assert simulator._model_path("xx-XX").name == "de-DE.json"
+
+
 def test_simulator_payload_requires_intent(client):
     response = client.get("/simulator/payload", headers=AUTH)
     assert response.status_code == 400

@@ -64,13 +64,17 @@
         },
         {
           "name": "AMAZON.StopIntent",
-          "samples": ["puoi mettere in pausa"]
+          "samples": []
         },
         {
           "name": "AMAZON.CancelIntent"
         },
         {
           "name": "AMAZON.StartOverIntent"
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
         }
       ],
       "types": []

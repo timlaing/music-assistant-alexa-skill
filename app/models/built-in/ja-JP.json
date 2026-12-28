@@ -5,7 +5,7 @@
       "intents": [
         {
           "intent": "AMAZON.CancelIntent",
-          "utterances": ["キャンセル", "やめて", "忘れて"]
+          "utterances": ["キャンセル", "忘れて"]
         },
         {
           "intent": "AMAZON.FallbackIntent",
@@ -27,12 +27,18 @@
           "intent": "AMAZON.NextIntent",
           "utterances": ["次へ", "スキップ", "次の曲"]
         },
-        { "intent": "AMAZON.NoIntent", "utterances": ["いいえ", "結構です"] },
+        {
+          "intent": "AMAZON.NoIntent",
+          "utterances": ["いいえ", "結構です"]
+        },
         {
           "intent": "AMAZON.PauseIntent",
           "utterances": ["一時停止", "止めて"]
         },
-        { "intent": "AMAZON.PreviousIntent", "utterances": ["前へ", "戻る"] },
+        {
+          "intent": "AMAZON.PreviousIntent",
+          "utterances": ["前へ", "戻る"]
+        },
         {
           "intent": "AMAZON.RepeatIntent",
           "utterances": ["もう一度言って", "繰り返して"]
@@ -65,7 +71,10 @@
           "intent": "AMAZON.StopIntent",
           "utterances": ["停止", "やめて", "終了して"]
         },
-        { "intent": "AMAZON.YesIntent", "utterances": ["はい", "どうぞ"] },
+        {
+          "intent": "AMAZON.YesIntent",
+          "utterances": ["はい", "どうぞ"]
+        },
         {
           "intent": "AMAZON.ScrollUpIntent",
           "utterances": ["上にスクロールして"]
@@ -82,8 +91,14 @@
           "intent": "AMAZON.ScrollRightIntent",
           "utterances": ["右にスクロールして"]
         },
-        { "intent": "AMAZON.PageUpIntent", "utterances": ["ページを上に"] },
-        { "intent": "AMAZON.PageDownIntent", "utterances": ["ページを下に"] },
+        {
+          "intent": "AMAZON.PageUpIntent",
+          "utterances": ["ページを上に"]
+        },
+        {
+          "intent": "AMAZON.PageDownIntent",
+          "utterances": ["ページを下に"]
+        },
         {
           "intent": "AMAZON.MoreIntent",
           "utterances": ["もっと", "さらに表示して"]

@@ -52,11 +52,11 @@
         },
         {
           "name": "AMAZON.CancelIntent",
-          "samples": ["annuler", "laisse tomber", "oublie ça"]
+          "samples": []
         },
         {
           "name": "AMAZON.FallbackIntent",
-          "samples": ["je ne sais pas", "ce n'est pas ça"]
+          "samples": []
         },
         {
           "name": "AMAZON.HelpIntent",
@@ -64,106 +64,99 @@
         },
         {
           "name": "AMAZON.LoopOffIntent",
-          "samples": ["boucle désactivée", "arrêter la boucle"]
+          "samples": []
         },
         {
           "name": "AMAZON.LoopOnIntent",
-          "samples": ["répéter", "activer la boucle", "jouer en boucle"]
+          "samples": []
         },
         {
           "name": "AMAZON.NextIntent",
-          "samples": ["suivant", "passer", "passer au suivant"]
+          "samples": []
         },
         {
           "name": "AMAZON.NoIntent",
-          "samples": ["non", "non merci"]
+          "samples": []
         },
         {
           "name": "AMAZON.PauseIntent",
-          "samples": ["pause", "met en pause"]
+          "samples": []
         },
         {
           "name": "AMAZON.PreviousIntent",
-          "samples": ["précédent", "reviens en arrière"]
+          "samples": []
         },
         {
           "name": "AMAZON.RepeatIntent",
-          "samples": ["répète", "dis encore", "répéter cela"]
+          "samples": []
         },
         {
           "name": "AMAZON.ResumeIntent",
-          "samples": ["reprendre", "continuer"]
+          "samples": []
         },
         {
           "name": "AMAZON.SelectIntent",
-          "samples": [
-            "sélectionne cet élément",
-            "choisis cette option",
-            "montre la première option"
-          ]
+          "samples": []
         },
         {
           "name": "AMAZON.SendToPhoneIntent",
-          "samples": [
-            "envoie à mon téléphone",
-            "envoie le lien sur mon portable"
-          ]
+          "samples": []
         },
         {
           "name": "AMAZON.ShuffleOffIntent",
-          "samples": ["désactiver aléatoire", "arrêter le shuffle"]
+          "samples": []
         },
         {
           "name": "AMAZON.ShuffleOnIntent",
-          "samples": ["mélanger", "mettre en lecture aléatoire"]
+          "samples": []
         },
         {
           "name": "AMAZON.StartOverIntent",
-          "samples": ["recommencer", "recommence depuis le début"]
+          "samples": []
         },
         {
           "name": "AMAZON.StopIntent",
-          "samples": ["arrêter", "stop", "quitter"]
+          "samples": []
         },
         {
           "name": "AMAZON.YesIntent",
-          "samples": ["oui", "d'accord"]
+          "samples": []
         },
         {
           "name": "AMAZON.ScrollUpIntent",
-          "samples": ["faire défiler vers le haut", "scroll vers le haut"]
+          "samples": []
         },
         {
           "name": "AMAZON.ScrollLeftIntent",
-          "samples": ["faire défiler vers la gauche"]
+          "samples": []
         },
         {
           "name": "AMAZON.ScrollDownIntent",
-          "samples": ["faire défiler vers le bas"]
+          "samples": []
         },
         {
           "name": "AMAZON.ScrollRightIntent",
-          "samples": ["faire défiler vers la droite"]
+          "samples": []
         },
         {
           "name": "AMAZON.PageUpIntent",
-          "samples": ["page précédente", "page vers le haut"]
+          "samples": []
         },
         {
           "name": "AMAZON.PageDownIntent",
-          "samples": ["page suivante", "page vers le bas"]
+          "samples": []
         },
         {
           "name": "AMAZON.MoreIntent",
-          "samples": ["plus", "montre plus"]
+          "samples": []
         },
         {
           "name": "AMAZON.NavigateHomeIntent",
-          "samples": ["aller à l'accueil", "aller à l'écran d'accueil"]
+          "samples": []
         },
         {
           "name": "AMAZON.NavigateSettingsIntent",
-          "samples": ["ouvrir les paramètres", "aller aux paramètres"]
+          "samples": []
         }
       ],
       "types": []

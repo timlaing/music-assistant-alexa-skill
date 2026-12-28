@@ -53,26 +53,28 @@ def simulator_index():
     return Response(page, mimetype="text/html")
 
 
-def _load_model_intents():
-    # Prefer en-US model; fall back to first model file if missing
+def _model_path(locale):
+    """Resolve a bundled locale model, falling back to en-US or the first model."""
+    models_dir = Path(__file__).parent.parent / "models"
+    models = sorted(models_dir.glob("*.json"))
+    by_locale = {path.stem: path for path in models}
+    selected = by_locale.get(locale or "")
+    if selected is not None:
+        return selected
+    if "en-US" in by_locale:
+        return by_locale["en-US"]
+    return models[0] if models else models_dir / "en-US.json"
+
+
+def _load_model_intents(locale=None):
     try:
-        model_path = Path(__file__).parent.parent / "models" / "en-US.json"
-        if not model_path.exists():
-            # try scanning models dir
-            mdir = Path(__file__).parent.parent / "models"
-            for p in mdir.glob("*.json"):
-                model_path = p
-                break
-        data = json.loads(model_path.read_text())
+        data = json.loads(_model_path(locale).read_text())
         intents = (
             data.get("interactionModel", {}).get("languageModel", {}).get("intents", [])
         )
-        intents_out = []
-        for it in intents:
-            intents_out.append(
-                {"name": it.get("name"), "samples": it.get("samples", [])}
-            )
-        return intents_out
+        return [
+            {"name": it.get("name"), "samples": it.get("samples", [])} for it in intents
+        ]
     except Exception:
         return []
 
@@ -80,7 +82,7 @@ def _load_model_intents():
 @simulator_bp.route("/simulator/api", methods=["GET"])
 def simulator_api():
     """Return available intents and server-side config for the simulator UI."""
-    intents = _load_model_intents()
+    intents = _load_model_intents(request.args.get("locale", ""))
     return jsonify(
         {"intents": intents, "skill_hostname": get_setting("SKILL_HOSTNAME", "")}
     )

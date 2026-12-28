@@ -8,8 +8,8 @@
   <div class="ma-testcontrols">
     <label class="ma-field">Intent<select id="intent"></select></label>
     <label class="ma-field">Language<select id="language">
-      <option value="en-GB" selected>English (UK) · en-GB</option>
-      <option value="en-US">English (US) · en-US</option>
+      <option value="en-GB">English (UK) · en-GB</option>
+      <option value="en-US" selected>English (US) · en-US</option>
       <option value="de-DE">German (Germany) · de-DE</option>
       <option value="en-AU">English (Australia) · en-AU</option>
       <option value="en-CA">English (Canada) · en-CA</option>
@@ -82,10 +82,16 @@
         }
       });
     });
-    async function loadIntents(){
-      const res = await fetch('/simulator/api');
+    let intentsRequestSeq = 0;
+    async function loadIntents(resetPayload = true){
+      const seq = ++intentsRequestSeq;
+      const langEl = document.getElementById('language');
+      const locale = langEl ? langEl.value : 'en-US';
+      const res = await fetch('/simulator/api?locale=' + encodeURIComponent(locale));
       const j = await res.json();
+      if(seq !== intentsRequestSeq) return;
       const sel = document.getElementById('intent');
+      const previous = sel.value;
       sel.innerHTML = '';
       (j.intents||[]).forEach(it=>{
         const opt = document.createElement('option');
@@ -96,10 +102,16 @@
         opt.textContent = humanName + ' - ' + intentName;
         sel.appendChild(opt);
       });
-      // populate payload for first selection
+      const survived = !!(previous && Array.from(sel.options).some(o=>o.value===previous));
+      if(survived) sel.value = previous;
+      if(!resetPayload && survived) return;
+      // Populate the payload for the new selection; preserve manual edits when
+      // the selected intent still exists in the new locale.
       if(sel.options.length){
-        const first = sel.options[sel.selectedIndex].value;
-        try{ await loadPayload(first); }catch(e){}
+        try{
+          await loadPayload(sel.value);
+          if(!resetPayload) syncPayloadLocale();
+        }catch(e){}
       }
     }
 
@@ -142,8 +154,10 @@
       if(langEl) applyLocaleToPayload(langEl.value);
     }
 
-    document.getElementById('language').addEventListener('change', (e)=>{
-      applyLocaleToPayload(e.target.value);
+    document.getElementById('language').addEventListener('change', async (e)=>{
+      if(applyLocaleToPayload(e.target.value)){
+        try{ await loadIntents(false); }catch(err){ /* keep current intent list */ }
+      }
     });
 
     document.getElementById('intent').addEventListener('change', async (e)=>{
