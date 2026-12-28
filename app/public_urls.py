@@ -13,6 +13,8 @@ MA_STREAM_PREFIXES = (
 MA_IMAGEPROXY_PREFIX = "/imageproxy/"
 # Documented Music Assistant stream/image-proxy port (README, NPM setup).
 MA_IMAGEPROXY_PORT = 8097
+# Structured MA stream paths end in a playable audio file.
+MA_AUDIO_EXTENSIONS = ("mp3", "flac", "wav", "aac", "pcm", "ogg")
 
 
 def public_base(value):
@@ -73,28 +75,45 @@ def _origin(parsed):
     )
 
 
-def _is_ma_stream_url(url, base=""):
-    """True only when a pushed or published stream URL follows an MA route.
+def _is_ma_stream_path(path):
+    """True for MA's structured stream routes, not any ``/flow/`` path."""
+    if not path.startswith(MA_STREAM_PREFIXES):
+        return False
+    parts = [part for part in path.split("/") if part]
+    if not parts:
+        return False
+    route = parts[0]
+    if route in ("pluginsource", "announcement"):
+        return True
+    minimum = {"flow": 5, "single": 5, "source": 4}.get(route, 0)
+    return (
+        minimum > 0
+        and len(parts) >= minimum
+        and parts[-1].rpartition(".")[2].lower() in MA_AUDIO_EXTENSIONS
+    )
 
-    Both raw MA stream URLs (``/flow/...``) and URLs already published under
-    ``MA_HOSTNAME``'s mount prefix (``/music/flow/...``) are recognized, so
-    metadata refreshes still identify an MA origin from the stored stream URL.
+
+def _is_ma_stream_url(url, base="", known_hosts=()):
+    """True only when the stream URL has MA-served path and origin evidence.
+
+    Both raw MA stream URLs and URLs already published under ``MA_HOSTNAME``'s
+    mount prefix are recognized, so metadata refreshes still identify an MA
+    origin from the stored stream URL. An unrecognized origin cannot contribute
+    one just because its path happens to contain ``/flow/``.
     """
     try:
         source = urlsplit(url)
         path = source.path
-        if base:
-            target = urlsplit(public_base(base))
+        target = urlsplit(public_base(base)) if base else None
+        if target is not None and _origin(source) == _origin(target):
             prefix = target.path.rstrip("/")
-            if (
-                prefix
-                and _origin(source) == _origin(target)
-                and path.startswith(prefix + "/")
-            ):
+            if prefix and path.startswith(prefix + "/"):
                 path = path[len(prefix) :]
+        elif known_hosts and source.hostname.lower() not in known_hosts:
+            return False
     except ValueError:
         return False
-    return path.startswith(MA_STREAM_PREFIXES)
+    return _is_ma_stream_path(path)
 
 
 def _under_prefix(path, prefix):
@@ -120,19 +139,25 @@ def ma_artwork_origins(ma_api_url="", ma_artwork_origin="", stream_url="", base=
         if origin is not None:
             exact_origins.add(origin)
     host_ports = {}
-    candidates = (ma_api_url,)
-    if _is_ma_stream_url(stream_url, base):
-        candidates += (stream_url,)
-    for candidate in candidates:
-        if not candidate:
-            continue
+    if ma_api_url:
         try:
-            origin = _origin(urlsplit(candidate))
+            origin = _origin(urlsplit(ma_api_url))
         except ValueError:
-            continue
-        if origin is None:
-            continue
-        host_ports.setdefault(origin[1], set()).update((origin[2], MA_IMAGEPROXY_PORT))
+            origin = None
+        if origin is not None:
+            host_ports.setdefault(origin[1], set()).update(
+                (origin[2], MA_IMAGEPROXY_PORT)
+            )
+    known_hosts = set(host_ports) | {origin[1] for origin in exact_origins}
+    if _is_ma_stream_url(stream_url, base, known_hosts):
+        try:
+            origin = _origin(urlsplit(stream_url))
+        except ValueError:
+            origin = None
+        if origin is not None:
+            host_ports.setdefault(origin[1], set()).update(
+                (origin[2], MA_IMAGEPROXY_PORT)
+            )
     return exact_origins, host_ports
 
 

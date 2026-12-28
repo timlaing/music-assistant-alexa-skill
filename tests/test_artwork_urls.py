@@ -11,8 +11,9 @@ from skill import data, util
 BASE = "https://streams.example.com/music"
 PROVIDER_HTTPS = "https://art.provider.example/fanart/cover.jpg"
 PROVIDER_HTTP = "http://art.provider.example/cover.jpg"
-MA_STREAM = "http://ma.local:8097/flow/queue/song.mp3"
+MA_STREAM = "http://ma.local:8097/flow/session/queue/item/Echo.mp3"
 RADIO_STREAM = "http://radio.example.net:8000/stream"
+PROVIDER_FLOW_STREAM = "https://radio.example.net:8000/flow/live.mp3"
 API_URL = "http://ma.local:8095"
 
 
@@ -184,7 +185,7 @@ def test_normalize_artwork_url_documented_proxy_port_with_radio_stream():
 def test_normalize_artwork_url_recognizes_published_stream_route():
     # APL refreshes see the already-published stream URL with the public mount
     # prefix; its MA route still identifies the host on a shared-hostname setup.
-    published = "https://streams.example.com/music/flow/queue/song.mp3"
+    published = "https://streams.example.com/music/flow/session/queue/item/Echo.mp3"
     assert (
         normalize_artwork_url(
             "http://streams.example.com:8097/imageproxy/cover.jpg",
@@ -193,14 +194,31 @@ def test_normalize_artwork_url_recognizes_published_stream_route():
         )
         == "https://streams.example.com/music/imageproxy/cover.jpg"
     )
-    # An unrelated provider's /flow/ URL never contributes an MA origin.
+    # An unrelated provider's /flow/ URL never contributes an MA origin, even
+    # when the artwork shares that provider's exact origin.
+    provider_art = "https://radio.example.net:8000/imageproxy/cover.jpg"
+    assert (
+        normalize_artwork_url(provider_art, BASE, stream_url=PROVIDER_FLOW_STREAM)
+        == provider_art
+    )
     assert (
         normalize_artwork_url(
             "http://streams.example.com:8097/imageproxy/cover.jpg",
             BASE,
-            stream_url="https://radio.example.net:8000/flow/live.mp3",
+            stream_url=PROVIDER_FLOW_STREAM,
         )
         == "http://streams.example.com:8097/imageproxy/cover.jpg"
+    )
+    # A provider stream mimicking MA's structured /flow/ path is still rejected
+    # when a known MA host is configured.
+    assert (
+        normalize_artwork_url(
+            provider_art,
+            BASE,
+            ma_api_url=API_URL,
+            stream_url="https://radio.example.net:8000/flow/session/queue/item/live.mp3",
+        )
+        == provider_art
     )
 
 
@@ -210,7 +228,7 @@ def test_audio_item_metadata_recognizes_published_stream_route(monkeypatch):
     data._request_info.set(
         {
             "primaryText": "Song",
-            "audioSources": "https://streams.example.com/music/flow/queue/song.mp3",
+            "audioSources": "https://streams.example.com/music/flow/session/queue/item/Echo.mp3",
             "coverImageSource": "http://streams.example.com:8097/imageproxy/art.jpg",
         }
     )
@@ -318,6 +336,11 @@ def test_compute_metadata_html_preserves_provider_artwork(monkeypatch):
         (PROVIDER_HTTPS, MA_STREAM, PROVIDER_HTTPS),
         (PROVIDER_HTTP, MA_STREAM, PROVIDER_HTTP),
         (PROVIDER_HTTP, RADIO_STREAM, PROVIDER_HTTP),
+        (
+            "https://radio.example.net:8000/imageproxy/art.jpg",
+            PROVIDER_FLOW_STREAM,
+            "https://radio.example.net:8000/imageproxy/art.jpg",
+        ),
         (
             "http://192.168.1.20:8095/imageproxy/art.jpg",
             MA_STREAM,
