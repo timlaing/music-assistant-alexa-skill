@@ -395,11 +395,55 @@ def clear(response_builder):
     return response_builder.response
 
 
+def _apl_timing_commands(info):
+    """Commands that refresh the slider from MA's track timing, without resetting its clock.
+
+    The APL document re-anchors its local progress clock in onTimeUpdate when
+    timingStamp changes (a new MA push), so unchanged refreshes leave progress alone.
+    """
+    if "durationSeconds" not in info and "elapsedSeconds" not in info:
+        return []
+    duration = info.get("durationSeconds") or 0
+    elapsed = info.get("elapsedSeconds") or 0
+    return [
+        {
+            "type": "SetValue",
+            "componentId": "AudioPlayerRoot",
+            "property": "durationSeconds",
+            "value": duration,
+        },
+        {
+            "type": "SetValue",
+            "componentId": "AudioPlayerRoot",
+            "property": "elapsedSeconds",
+            "value": elapsed,
+        },
+        {
+            "type": "SetValue",
+            "componentId": "AudioPlayerRoot",
+            "property": "timingStamp",
+            "value": info.get("timingStamp") or 0,
+        },
+        {
+            "type": "SetValue",
+            "componentId": "AudioPlayerRoot",
+            "property": "sliderType",
+            "value": "determinate" if duration > 0 else "indeterminate",
+        },
+        {
+            "type": "SetValue",
+            "componentId": "AudioPlayerState",
+            "property": "videoTotalValue",
+            "value": duration,
+        },
+    ]
+
+
 def update_apl_metadata(response_builder):
     """Update the APL document with the latest metadata without interrupting playback.
 
-    This function sends ExecuteCommands directives to update only the text and image
-    components, avoiding a full document re-render that would restart audio playback.
+    This function sends ExecuteCommands directives to update only the text, image and
+    timing components, avoiding a full document re-render that would restart audio playback.
     This is called in response to UserEvent requests from the APL document.
     """
     if not apl_enabled():
@@ -470,6 +514,8 @@ def update_apl_metadata(response_builder):
                 },
             ]
         )
+
+        commands.extend(_apl_timing_commands(info))
 
         # Send ExecuteCommands directive if we have any commands
         if commands:

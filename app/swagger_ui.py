@@ -23,6 +23,9 @@ OPENAPI_SPEC: Dict[str, Any] = {
                                     "artist": {"type": "string"},
                                     "album": {"type": "string"},
                                     "imageUrl": {"type": "string"},
+                                    "queueItemId": {"type": "string"},
+                                    "durationMs": {"type": "integer"},
+                                    "elapsedMs": {"type": "integer"},
                                 },
                                 "required": ["streamUrl"],
                             },
@@ -32,6 +35,8 @@ OPENAPI_SPEC: Dict[str, Any] = {
                                 "artist": "Sample Artist",
                                 "album": "Sample Album",
                                 "imageUrl": "https://example.com/cover.jpg",
+                                "durationMs": 395000,
+                                "elapsedMs": 22000,
                             },
                         }
                     },

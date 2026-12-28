@@ -61,6 +61,7 @@ def add_apl(response_builder, start_paused=False):
     # Update mainTemplate with metadata values
     try:
         main_template_item = apl_document["mainTemplate"]["items"][0]
+        duration = metadata.get("durationSeconds") or 0
         main_template_item.update(
             {
                 "audioSources": metadata.get("audioSources", ""),
@@ -71,6 +72,12 @@ def add_apl(response_builder, start_paused=False):
                 "headerSubtitle": metadata.get("headerSubtitle", ""),
                 "primaryText": metadata.get("primaryText", ""),
                 "secondaryText": metadata.get("secondaryText", ""),
+                # MA's track timing (not the unbounded flow stream's event.duration)
+                # drives the slider; without a duration, show the indeterminate bar.
+                "durationSeconds": duration,
+                "elapsedSeconds": metadata.get("elapsedSeconds") or 0,
+                "timingStamp": metadata.get("timingStamp") or 0,
+                "sliderType": "determinate" if duration > 0 else "indeterminate",
             }
         )
     except (KeyError, IndexError):

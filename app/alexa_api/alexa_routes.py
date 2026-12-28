@@ -47,12 +47,15 @@ def register_routes(bp):
         if not isinstance(stream_url, str) or not stream_url:
             return jsonify({"error": "Missing required fields"}), 400
 
+        from music_assistant_api import ma_routes
+
         shared_store.set_alexa(
             {
                 "streamUrl": stream_url,
                 "title": data.get("title"),
                 "secondary": data.get("secondary"),
                 "imageUrl": data.get("imageUrl"),
+                **ma_routes.track_timing(data),
             }
         )
         return jsonify({"status": "ok"})

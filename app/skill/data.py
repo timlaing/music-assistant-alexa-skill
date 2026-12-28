@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import gettext
+import math
 import os
 import re
 import sys
@@ -38,6 +39,15 @@ MA_COMMAND_FAILED_MSG = _("Sorry, I could not reach Music Assistant to skip the 
 _request_info = ContextVar("playback_metadata", default=None)
 
 
+def _seconds(value):
+    """Convert MA's millisecond timing to APL seconds, defaulting to 0."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    if not math.isfinite(value) or value <= 0:
+        return 0.0
+    return value / 1000.0
+
+
 def _metadata(payload):
     payload = payload or {}
     secondary = " - ".join(
@@ -45,6 +55,11 @@ def _metadata(payload):
     )
     image = payload.get("imageUrl") or ""
     url = re.sub(r"(?i)\.flac(?=$|\?)", ".mp3", payload.get("streamUrl") or "")
+    duration = _seconds(payload.get("durationMs"))
+    elapsed = _seconds(payload.get("elapsedMs"))
+    if duration:
+        elapsed = min(elapsed, duration)
+    version = payload.get("version")
     return {
         "audioSources": url,
         "backgroundImageSource": image,
@@ -54,6 +69,13 @@ def _metadata(payload):
         "headerSubtitle": "",
         "primaryText": payload.get("title") or "",
         "secondaryText": secondary,
+        # MA pushes the current track's timing on play and on track changes;
+        # the APL screen advances elapsed time locally between updates.
+        "durationSeconds": duration,
+        "elapsedSeconds": elapsed,
+        "timingStamp": version
+        if isinstance(version, int) and not isinstance(version, bool)
+        else 0,
     }
 
 

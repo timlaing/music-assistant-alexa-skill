@@ -1,5 +1,7 @@
 """Music Assistant stream push and snapshot endpoints."""
 
+import math
+from urllib.parse import urlsplit
 import shared_store
 from app_settings import get_setting
 from flask import jsonify, request
@@ -21,6 +23,30 @@ def stream_error(payload):
     ):
         return "Missing required fields"
     return None
+
+
+def _ms(value):
+    """Return a finite, non-negative millisecond value, or None when unusable."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return int(value)
+
+
+def track_timing(payload):
+    """Extract the current track's queue item, duration and position from MA's push."""
+    queue_item_id = payload.get("queueItemId")
+    duration_ms = _ms(payload.get("durationMs"))
+    elapsed_ms = _ms(payload.get("elapsedMs"))
+    timing = {}
+    if isinstance(queue_item_id, str) and queue_item_id:
+        timing["queueItemId"] = queue_item_id
+    if duration_ms and duration_ms > 0:
+        timing["durationMs"] = duration_ms
+    if elapsed_ms is not None:
+        timing["elapsedMs"] = elapsed_ms
+    return timing
 
 
 def pushed_image(payload, raw_url, base):
@@ -71,6 +97,7 @@ def push_url():
             # host placeholder in the diagnostics bundle.
             "push_base": request.host_url.rstrip("/"),
             "playerId": player_id,
+            **track_timing(payload),
         }
     )
     answer = {"status": "ok", "version": version}
