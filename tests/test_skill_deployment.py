@@ -378,6 +378,53 @@ def test_skills_display_name_is_order_independent(deployment, names, expected, r
     assert manager.skills("vendor")[0]["name"] == expected
 
 
+@pytest.mark.parametrize("names", [None, ["not", "a", "dict"]])
+def test_skills_coerces_missing_or_invalid_name_map(deployment, names):
+    manager, amazon = deployment
+    original = amazon.request
+
+    def request(method, url, **kwargs):
+        if method == "GET" and url == API + "/v1/skills":
+            return Response(
+                {
+                    "skills": [
+                        {
+                            "skillId": SKILL,
+                            "nameByLocale": names,
+                            "stage": "development",
+                            "apis": ["custom"],
+                        }
+                    ]
+                }
+            )
+        return original(method, url, **kwargs)
+
+    amazon.request = request
+    assert manager.skills("vendor") == [
+        {"id": SKILL, "name": "Unnamed skill", "names": {}}
+    ]
+
+
+def test_new_locale_inherits_configured_locale_name(deployment):
+    _manager, amazon = deployment
+    manifest = json.loads(amazon.files["skill-package/skill.json"])
+    pub = manifest["manifest"]["publishingInformation"]
+    pub["locales"] = {
+        "en-US": {"name": "Placeholder"},
+        "en-GB": {"name": "My personal radio"},
+    }
+    amazon.files["skill-package/skill.json"] = json.dumps(manifest).encode()
+    config = settings()
+    config["locale"] = "es-ES"
+    prepared, _, _ = configure_package(
+        amazon.files, "skill-package/skill.json", config, True
+    )
+    locales = json.loads(prepared["skill-package/skill.json"])["manifest"][
+        "publishingInformation"
+    ]["locales"]
+    assert locales["es-ES"]["name"] == "My personal radio"
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 def test_redeploy_new_locale_inherits_name_deterministically(
     deployment, monkeypatch, reverse

@@ -502,6 +502,11 @@ def _package_invocation(files, locale):
     return None
 
 
+def _locale_names(value):
+    """Coerce Amazon's nameByLocale map to a dict, including null."""
+    return value if isinstance(value, dict) else {}
+
+
 def _display_name(entries, preferred=None, key=None):
     """Choose one display name deterministically from a locale-keyed map.
 
@@ -535,7 +540,7 @@ def _add_publishing_locale(locales, config, existing):
         # Adding a locale to an existing skill must keep its display name
         # instead of inheriting the template's placeholder, which would
         # give the skill another name in Amazon's nameByLocale.
-        display_name = _display_name(locales, locale, "name")
+        display_name = _display_name(locales, get_setting("LOCALE", "en-US"), "name")
         if display_name:
             entry["name"] = display_name
     locales[locale] = entry
@@ -1042,7 +1047,7 @@ class DeploymentManager:
                 if skill.get("stage") == "development" and "custom" in skill.get(
                     "apis", []
                 ):
-                    names = skill.get("nameByLocale", {})
+                    names = _locale_names(skill.get("nameByLocale"))
                     # Show one stable display name: a skill accumulates locales
                     # over time, so concatenating every locale name would make
                     # the dropdown label grow on each redeploy.
