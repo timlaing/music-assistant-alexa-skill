@@ -140,13 +140,17 @@ def test_disabled_user_never_reaches_search(monkeypatch):
     monkeypatch.setattr(v.aiohttp, "ClientSession", Manager)
     monkeypatch.setattr(v, "MusicAssistantClient", lambda *args, **kwargs: Manager())
 
+    reached = False
+
     async def attempt():
+        nonlocal reached
         with v.user_route("player-a", "user-a"):
             with pytest.raises(ValueError, match="unavailable"):
                 async with v.connection():
-                    pytest.fail("Disabled user reached Music Assistant commands")
+                    reached = True
 
     asyncio.run(attempt())
+    assert not reached
     assert v.user_args() == {}
 
 
@@ -262,10 +266,14 @@ def test_mapped_user_cannot_access_another_player(monkeypatch):
     monkeypatch.setattr(v.aiohttp, "ClientSession", Manager)
     monkeypatch.setattr(v, "MusicAssistantClient", lambda *args, **kwargs: Manager())
 
+    reached = False
+
     async def attempt():
+        nonlocal reached
         with v.user_route("other-player", "child"):
             with pytest.raises(ValueError, match="cannot access this player"):
                 async with v.connection():
-                    pytest.fail("Disallowed player reached Music Assistant commands")
+                    reached = True
 
     asyncio.run(attempt())
+    assert not reached

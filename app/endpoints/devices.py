@@ -16,6 +16,7 @@ from shared_store import get_ma
 from skill import device_mapping, ma_control
 
 devices_bp = Blueprint("devices_bp", __name__)
+_DEVICES_PAGE = "devices_bp.devices_page"
 
 # Query-param codes the POST handler can redirect with, rendered as a note.
 # Only known codes are ever displayed (the query value itself is not echoed).
@@ -130,6 +131,48 @@ def _player_options(saved_player, players):
     return options
 
 
+def _device_entry(device_id, info, mapping, players, users, player_names):
+    """Build one device card's template context."""
+    saved_player, saved_user = device_mapping.route_from_mapping(mapping, device_id)
+    saved_player = saved_player or ""
+    user_players = (
+        [{"player_id": user["user_id"], "name": user["name"]} for user in users]
+        if users is not None
+        else None
+    )
+    return {
+        "device_id": device_id,
+        "short_id": device_id[-12:],
+        "last_seen": _format_ts(info.get("last_seen")),
+        "last_request": info.get("last_request") or "(not seen this session)",
+        "player_id": saved_player,
+        "player_name": player_names.get(saved_player)
+        or (saved_player if saved_player and players is not None else ""),
+        "options": _player_options(saved_player, players),
+        "mapped": bool(saved_player),
+        "user_id": saved_user or "",
+        "user_options": _player_options(saved_user, user_players),
+    }
+
+
+def _fallback_html(devices):
+    if devices:
+        items = "".join(
+            f"<li><code>{escape(device['short_id'])}</code> — "
+            f"{escape(device['last_seen'])} — {escape(device['last_request'])} — "
+            f"<form method='POST' action='/devices' style='display:inline'>"
+            f"<input type='hidden' name='device_id' "
+            f"value='{escape(device['device_id'])}'>"
+            f"<input type='text' name='player_id' "
+            f"value='{escape(device['player_id'])}' placeholder='MA player_id'>"
+            "<button type='submit'>Save</button></form></li>"
+            for device in devices
+        )
+    else:
+        items = "<li>No devices seen yet.</li>"
+    return f"<!doctype html><html><head><meta charset='utf-8'><title>Device mappings</title></head><body><h1>Device mappings</h1><ul>{items}</ul></body></html>"
+
+
 @devices_bp.route("/devices", methods=["GET"])
 def devices_page():
     mapping = device_mapping.load_mapping()
@@ -140,43 +183,19 @@ def devices_page():
         player["player_id"]: player["name"] or player["player_id"]
         for player in players or []
     }
-
     all_device_ids = sorted(
         set(mapping.keys()) | set(seen.keys()),
         key=lambda d: -(seen.get(d, {}).get("last_seen") or 0),
     )
-
     # The stream URL's player segment is a display NAME, not a player ID, and
-    # a single stream snapshot cannot be associated with a specific Echo —
-    # show it as a page-level hint only and never prefill player_id with it.
+    # a single stream snapshot cannot be associated with a specific Echo.
     stream_hint = _ma_stream_player_name()
-    devices = []
-    for device_id in all_device_ids:
-        info = seen.get(device_id, {})
-        saved_player, saved_user = device_mapping.route_from_mapping(mapping, device_id)
-        saved_player = saved_player or ""
-        user_options = _player_options(
-            saved_user,
-            [{"player_id": user["user_id"], "name": user["name"]} for user in users]
-            if users is not None
-            else None,
+    devices = [
+        _device_entry(
+            device_id, seen.get(device_id, {}), mapping, players, users, player_names
         )
-        devices.append(
-            {
-                "device_id": device_id,
-                "short_id": device_id[-12:],
-                "last_seen": _format_ts(info.get("last_seen")),
-                "last_request": info.get("last_request") or "(not seen this session)",
-                "player_id": saved_player,
-                "player_name": player_names.get(saved_player)
-                or (saved_player if saved_player and players is not None else ""),
-                "options": _player_options(saved_player, players),
-                "mapped": bool(saved_player),
-                "user_id": saved_user or "",
-                "user_options": user_options,
-            }
-        )
-
+        for device_id in all_device_ids
+    ]
     try:
         page = render_template(
             "devices.html",
@@ -184,25 +203,30 @@ def devices_page():
             stream_hint=stream_hint,
             error=_SAVE_ERRORS.get(request.args.get("error"), ""),
         )
-        page = page.replace("__NAV__", nav_html("devices"))
-        return Response(page, status=200, mimetype="text/html")
+        return Response(
+            page.replace("__NAV__", nav_html("devices")),
+            status=200,
+            mimetype="text/html",
+        )
     except Exception:
-        if devices:
-            items = "".join(
-                f"<li><code>{escape(device['short_id'])}</code> — "
-                f"{escape(device['last_seen'])} — {escape(device['last_request'])} — "
-                f"<form method='POST' action='/devices' style='display:inline'>"
-                f"<input type='hidden' name='device_id' "
-                f"value='{escape(device['device_id'])}'>"
-                f"<input type='text' name='player_id' "
-                f"value='{escape(device['player_id'])}' placeholder='MA player_id'>"
-                "<button type='submit'>Save</button></form></li>"
-                for device in devices
-            )
-        else:
-            items = "<li>No devices seen yet.</li>"
-        html = f"<!doctype html><html><head><meta charset='utf-8'><title>Device mappings</title></head><body><h1>Device mappings</h1><ul>{items}</ul></body></html>"
-        return Response(html, status=200, mimetype="text/html")
+        return Response(_fallback_html(devices), status=200, mimetype="text/html")
+
+
+def _save_error(player_id, user_id, manual, players):
+    """Validate submitted IDs before writing either field."""
+    known = {player["player_id"] for player in players or []}
+    if player_id and known and player_id not in known:
+        return "unknown-player"
+    if user_id and not player_id:
+        return "user-without-player"
+    if user_id:
+        users = ma_control.list_ma_users()
+        if users is None and not manual:
+            return "users-unavailable"
+        # Manual IDs submitted offline are validated before any voice command.
+        if users is not None and user_id not in {user["user_id"] for user in users}:
+            return "unknown-user"
+    return None
 
 
 @devices_bp.route("/devices", methods=["POST"])
@@ -210,42 +234,25 @@ def devices_save():
     device_id = (request.form.get("device_id") or "").strip()
     player_id = (request.form.get("player_id") or "").strip()
     if device_id:
-        # When the player list is available, only real MA player ids may enter
-        # the mapping - a display name (or an id for a removed player) is
-        # rejected rather than written out. Without a list, accept as given.
-        players = ma_control.list_ma_players()
-        known = {player["player_id"] for player in players or []}
-        if player_id and known and player_id not in known:
-            return redirect(url_for("devices_bp.devices_page", error="unknown-player"))
         # A manual ID is explicit: a stale dropdown submission is not silently
         # accepted if the user list has gone offline since the page was loaded.
         manual = "raw_user_id" in request.form and "user_id" not in request.form
-        if "user_id" in request.form or manual:
-            field = "raw_user_id" if manual else "user_id"
-            user_id = (request.form.get(field) or "").strip()
-            if user_id and not player_id:
-                return redirect(
-                    url_for("devices_bp.devices_page", error="user-without-player")
-                )
-            if user_id:
-                users = ma_control.list_ma_users()
-                if users is None and not manual:
-                    return redirect(
-                        url_for("devices_bp.devices_page", error="users-unavailable")
-                    )
-                # Manual IDs submitted offline are validated before any voice
-                # command runs (enabled user and player permissions).
-                if users is not None and user_id not in {
-                    user["user_id"] for user in users
-                }:
-                    return redirect(
-                        url_for("devices_bp.devices_page", error="unknown-user")
-                    )
-            success = device_mapping.set_player_for_device(
+        field = "raw_user_id" if manual else "user_id"
+        user_id = (
+            (request.form.get(field) or "").strip()
+            if "user_id" in request.form or manual
+            else None
+        )
+        error = _save_error(player_id, user_id, manual, ma_control.list_ma_players())
+        if error:
+            return redirect(url_for(_DEVICES_PAGE, error=error))
+        success = (
+            device_mapping.set_player_for_device(
                 device_id, player_id or None, user_id or None
             )
-        else:
-            success = device_mapping.set_player_for_device(device_id, player_id or None)
+            if user_id is not None
+            else device_mapping.set_player_for_device(device_id, player_id or None)
+        )
         if not success:
-            return redirect(url_for("devices_bp.devices_page", error="save-failed"))
-    return redirect(url_for("devices_bp.devices_page"))
+            return redirect(url_for(_DEVICES_PAGE, error="save-failed"))
+    return redirect(url_for(_DEVICES_PAGE))
