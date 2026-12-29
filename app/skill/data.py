@@ -125,6 +125,7 @@ def _metadata(payload):
         "headerSubtitle": "",
         "primaryText": payload.get("title") or "",
         "secondaryText": secondary,
+        "queueItemId": payload.get("queueItemId") or "",
         # MA pushes the current track's timing on play and on track changes;
         # the APL screen advances elapsed time locally between updates.
         "durationMs": duration,

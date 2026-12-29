@@ -717,6 +717,12 @@ def test_refresh_does_not_overwrite_paused_elapsed(monkeypatch):
         if c.get("type") == "SetValue" and c.get("property") == "elapsedMs"
     )
     assert elapsed["when"] == "${!paused}"
+    stamp = next(
+        c
+        for c in _commands(builder)
+        if c.get("type") == "SetValue" and c.get("property") == "timingStamp"
+    )
+    assert stamp["when"] == "${!paused}"
 
 
 def test_paused_report_matches_playback_query_and_flow_clock():
@@ -726,6 +732,7 @@ def test_paused_report_matches_playback_query_and_flow_clock():
     player_id = "Echo Dot 1"
     snapshot = {
         "streamUrl": flow,
+        "queueItemId": "item-A",
         "durationMs": 395000,
         "elapsedMs": 22000,
         "timestamp": time.time() - 60,
@@ -736,8 +743,19 @@ def test_paused_report_matches_playback_query_and_flow_clock():
     # A raw cumulative flow offset must not be used as track elapsed time.
     assert util._paused_offset_ms(player_id) is None
     # A report recorded with a track-relative offset uses that instead.
-    shared_store.set_report(player_id, "PAUSED", 900_000, flow, track_offset_ms=88_000)
+    shared_store.set_report(
+        player_id,
+        "PAUSED",
+        900_000,
+        flow,
+        track_offset_ms=88_000,
+        queue_item_id="item-A",
+    )
     assert util._paused_offset_ms(player_id) == 88_000
+    # A changed queue item invalidates the old track-relative offset.
+    data.select_stream({**snapshot, "queueItemId": "item-B", "elapsedMs": 3000})
+    assert util._paused_offset_ms(player_id) is None
+    data.select_stream(snapshot)
     # A changed playback query invalidates the old paused report.
     shared_store.set_report(
         player_id,
@@ -745,11 +763,31 @@ def test_paused_report_matches_playback_query_and_flow_clock():
         900_000,
         flow.replace("token=new", "token=old"),
         track_offset_ms=88_000,
+        queue_item_id="item-A",
     )
     assert util._paused_offset_ms(player_id) is None
-    # The screen report handler derives a track-relative offset for pauses.
+    # The screen report handler derives a track-relative offset for flow pauses.
     components = {"maReport": f"900000|false|0|{int(time.time() * 1000)}"}
     lambda_function._record_screen_report(player_id, components, flow)
     report = shared_store.get_report(player_id)
     assert report["offsetMs"] == 900_000
     assert 80_000 <= report["trackOffsetMs"] <= 95_000
+    # Subsequent paused refreshes keep the position captured at the transition.
+    time.sleep(0.05)
+    lambda_function._record_screen_report(player_id, components, flow)
+    assert (
+        shared_store.get_report(player_id)["trackOffsetMs"] == report["trackOffsetMs"]
+    )
+    # A .flac URL is normalized to the rewritten .mp3 metadata URL.
+    lambda_function._record_screen_report(
+        player_id, components, flow.replace(".mp3", ".flac")
+    )
+    assert (
+        shared_store.get_report(player_id)["trackOffsetMs"] == report["trackOffsetMs"]
+    )
+    # Bounded streams keep the device's track-relative offset unchanged.
+    bounded = "https://streams.example.com/music/single/session/queue/item/Echo.mp3"
+    data.select_stream({**snapshot, "streamUrl": bounded})
+    lambda_function._record_screen_report(player_id, components, bounded)
+    assert shared_store.get_report(player_id)["trackOffsetMs"] is None
+    assert util._paused_offset_ms(player_id) == 900_000

@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import time
+from urllib.parse import urlsplit
 
 import shared_store
 from ask_sdk.standard import StandardSkillBuilder
@@ -743,6 +744,28 @@ def _report_clock(parts):
     return stamp if abs(time.time() - stamp) < 10 else None
 
 
+def _paused_track_offset(player_id, info, stream_url):
+    """Derive a track-relative offset for cumulative /flow/ stream pauses."""
+    if info.get("durationMs", 0) <= 0 or util._playback_identity(
+        info.get("audioSources")
+    ) != util._playback_identity(stream_url):
+        return None
+    previous = shared_store.get_report(player_id) or {}
+    if (
+        previous.get("activity") == "PAUSED"
+        and previous.get("trackOffsetMs") is not None
+        and previous.get("queueItemId") == info.get("queueItemId")
+        and util._playback_identity(previous.get("streamUrl"))
+        == util._playback_identity(stream_url)
+    ):
+        # Retain the position captured at the pause transition; timing age
+        # keeps increasing during subsequent paused refreshes.
+        return previous["trackOffsetMs"]
+    if "/flow/" in urlsplit(stream_url).path.lower():
+        return min(info["elapsedMs"] + info["timingAgeMs"], info["durationMs"])
+    return None
+
+
 def _record_screen_report(player_id, components, stream_url):
     """Store the screen's position and playing state from its hidden report."""
     report = components.get("maReport") if isinstance(components, dict) else None
@@ -755,14 +778,12 @@ def _record_screen_report(player_id, components, stream_url):
         return
     activity = "PLAYING" if parts[1].strip().lower() == "true" else "PAUSED"
     track_offset_ms = None
+    queue_item_id = None
     if activity == "PAUSED":
-        # A continuing /flow/ stream's raw offset is cumulative across tracks;
-        # derive the track-relative paused position from MA's timing sample.
+        # Bounded streams already report a track-relative offset from the device.
         info = data.get_info()
-        if info.get("durationMs", 0) > 0 and info.get("audioSources") == stream_url:
-            track_offset_ms = min(
-                info["elapsedMs"] + info["timingAgeMs"], info["durationMs"]
-            )
+        queue_item_id = info.get("queueItemId")
+        track_offset_ms = _paused_track_offset(player_id, info, stream_url)
     shared_store.set_report(
         player_id,
         activity,
@@ -770,6 +791,7 @@ def _record_screen_report(player_id, components, stream_url):
         stream_url,
         observed_at=_report_clock(parts),
         track_offset_ms=track_offset_ms,
+        queue_item_id=queue_item_id,
     )
 
 

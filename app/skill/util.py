@@ -373,16 +373,19 @@ def _paused_offset_ms(player_id):
     report = shared_store.get_report(player_id) if player_id else None
     if not report or report.get("activity") != "PAUSED":
         return None
+    info = data.get_info()
     track_offset = report.get("trackOffsetMs")
-    has_track_offset = isinstance(track_offset, (int, float)) and not isinstance(
-        track_offset, bool
+    has_track_offset = (
+        isinstance(track_offset, (int, float))
+        and not isinstance(track_offset, bool)
+        and report.get("queueItemId") == info.get("queueItemId")
     )
     offset = track_offset if has_track_offset else report.get("offsetMs")
     if isinstance(offset, bool) or not isinstance(offset, (int, float)):
         return None
     if not math.isfinite(offset) or offset < 0:
         return None
-    current = data.get_info().get("audioSources") or ""
+    current = info.get("audioSources") or ""
     if not current or _playback_identity(current) != _playback_identity(
         report.get("streamUrl")
     ):
@@ -476,6 +479,7 @@ def _apl_timing_commands(info):
             "type": "SetValue",
             "componentId": "AudioPlayerRoot",
             "property": "timingStamp",
+            "when": "${!paused}",
             "value": info.get("timingStamp") or 0,
         },
         {
