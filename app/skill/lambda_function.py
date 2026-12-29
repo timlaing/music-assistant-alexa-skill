@@ -744,14 +744,31 @@ def _report_clock(parts):
     return stamp if abs(time.time() - stamp) < 10 else None
 
 
+def _tracking(track_offset_ms, queue_item_id, anchor_at, resumed_at, sample_key):
+    return {
+        "track_offset_ms": track_offset_ms,
+        "queue_item_id": queue_item_id,
+        "anchor_at": anchor_at,
+        "resumed_at": resumed_at,
+        "sample_key": sample_key,
+    }
+
+
+def _playing_tracking(previous, info, queue_item_id, same_track, sample_key, now):
+    if not same_track:
+        return None
+    anchor = previous.get("trackOffsetMs")
+    if anchor is not None and previous.get("resumedAt") is not None:
+        # Advance the retained position before replacing the resume time.
+        playing_ms = max(0, (now - previous["resumedAt"]) * 1000)
+        anchor = min(anchor + playing_ms, info.get("durationMs", 0) or anchor)
+    return _tracking(anchor, queue_item_id, now, now, sample_key)
+
+
 def _report_tracking(player_id, activity, info, stream_url, offset_ms):
     """Track-relative anchor and pause/resume timing for a screen report."""
-    empty = {
-        "track_offset_ms": None,
-        "queue_item_id": None,
-        "anchor_at": None,
-        "resumed_at": None,
-    }
+    sample_key = [info.get("timingStamp"), info.get("timestamp")]
+    empty = _tracking(None, None, None, None, sample_key)
     previous = shared_store.get_report(player_id) or {}
     same_stream = util._playback_identity(previous.get("streamUrl")) == (
         util._playback_identity(stream_url)
@@ -763,61 +780,55 @@ def _report_tracking(player_id, activity, info, stream_url, offset_ms):
         and previous.get("queueItemId") == queue_item_id
     )
     now = time.time()
-    if activity == "PLAYING":
-        if not same_track:
-            return empty
-        return {
-            "track_offset_ms": previous.get("trackOffsetMs"),
-            "queue_item_id": queue_item_id,
-            "anchor_at": previous.get("anchorAt"),
-            "resumed_at": now,
-        }
     duration = info.get("durationMs", 0)
+    if activity == "PLAYING":
+        return (
+            _playing_tracking(
+                previous, info, queue_item_id, same_track, sample_key, now
+            )
+            or empty
+        )
     if duration <= 0 or util._playback_identity(info.get("audioSources")) != (
         util._playback_identity(stream_url)
     ):
         return empty
-    if same_track:
-        if previous.get("trackOffsetMs") is not None and previous.get(
-            "offsetMs"
-        ) == int(offset_ms):
-            # Repeated paused refresh: hold the position captured at the pause.
-            return {
-                "track_offset_ms": previous["trackOffsetMs"],
-                "queue_item_id": queue_item_id,
-                "anchor_at": previous.get("anchorAt"),
-                "resumed_at": None,
-            }
-        if (
-            previous.get("anchorAt") is not None
-            and previous.get("resumedAt") is not None
-        ):
-            # A later pause after resume: advance only by time spent playing.
-            playing_ms = max(0, (now - previous["resumedAt"]) * 1000)
-            return {
-                "track_offset_ms": int(
-                    min((previous.get("trackOffsetMs") or 0) + playing_ms, duration)
-                ),
-                "queue_item_id": queue_item_id,
-                "anchor_at": now,
-                "resumed_at": None,
-            }
+    if (
+        same_track
+        and previous.get("trackOffsetMs") is not None
+        and previous.get("offsetMs") == int(offset_ms)
+    ):
+        # Repeated paused refresh: hold the position captured at the pause.
+        return _tracking(
+            previous["trackOffsetMs"],
+            queue_item_id,
+            previous.get("anchorAt"),
+            None,
+            sample_key,
+        )
+    if (
+        same_track
+        and previous.get("resumedAt") is not None
+        and previous.get("sampleKey") == sample_key
+    ):
+        # A later pause after resume: advance only by time spent playing.
+        playing_ms = max(0, (now - previous["resumedAt"]) * 1000)
+        return _tracking(
+            int(min((previous.get("trackOffsetMs") or 0) + playing_ms, duration)),
+            queue_item_id,
+            now,
+            None,
+            sample_key,
+        )
     if "/flow/" in urlsplit(stream_url).path.lower():
-        return {
-            "track_offset_ms": int(
-                min(info["elapsedMs"] + info["timingAgeMs"], duration)
-            ),
-            "queue_item_id": queue_item_id,
-            "anchor_at": now,
-            "resumed_at": None,
-        }
+        return _tracking(
+            int(min(info["elapsedMs"] + info["timingAgeMs"], duration)),
+            queue_item_id,
+            now,
+            None,
+            sample_key,
+        )
     # Bounded streams already report a track-relative offset from the device.
-    return {
-        "track_offset_ms": None,
-        "queue_item_id": queue_item_id,
-        "anchor_at": None,
-        "resumed_at": None,
-    }
+    return _tracking(None, queue_item_id, None, None, sample_key)
 
 
 def _record_screen_report(player_id, components, stream_url, info=None):

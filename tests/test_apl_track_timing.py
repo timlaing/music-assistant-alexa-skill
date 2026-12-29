@@ -861,13 +861,49 @@ def test_paused_playing_paused_advances_only_playing_time(monkeypatch):
     clock["now"] = 30.0
     report(player_id, {"maReport": "100000|false|0|30000"}, flow)
     assert shared_store.get_report(player_id)["trackOffsetMs"] == 52_000
-    # t=40 s: playback resumes; t=60 s: second pause -> 72000 ms (10 s playing).
+    # t=40 s: playback resumes; an intermediate PLAYING report at t=50 s must
+    # not lose the elapsed playing time; t=60 s: second pause -> 72000 ms.
     clock["now"] = 40.0
     report(player_id, {"maReport": "110000|true|0|40000"}, flow)
+    clock["now"] = 50.0
+    report(player_id, {"maReport": "120000|true|0|50000"}, flow)
     clock["now"] = 60.0
     report(player_id, {"maReport": "130000|false|0|60000"}, flow)
     assert shared_store.get_report(player_id)["trackOffsetMs"] == 72_000
     assert util._paused_offset_ms(player_id) == 72_000
+
+
+def test_fresh_ma_timing_supersedes_retained_pause_anchor(monkeypatch):
+    from skill import lambda_function
+
+    flow = "https://streams.example.com/flow/session/queue/item/Echo.mp3?token=new"
+    player_id = "Echo Dot 1"
+    snapshot = {
+        "streamUrl": flow,
+        "queueItemId": "item-A",
+        "durationMs": 395000,
+        "elapsedMs": 22000,
+        "timestamp": 0,
+    }
+    clock = {"now": 0.0}
+    monkeypatch.setattr(lambda_function.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(data.time, "time", lambda: clock["now"])
+    shared_store.set_ma(snapshot)
+    data.select_stream(snapshot)
+    report = lambda_function._record_screen_report
+
+    clock["now"] = 30.0
+    report(player_id, {"maReport": "100000|false|0|30000"}, flow)
+    clock["now"] = 40.0
+    report(player_id, {"maReport": "110000|true|0|40000"}, flow)
+    # A fresh MA push for the same queue item supersedes the retained anchor.
+    clock["now"] = 60.0
+    fresh = {**snapshot, "elapsedMs": 200000, "timestamp": 60.0}
+    shared_store.set_ma(fresh)
+    data.select_stream(shared_store.get_ma())
+    report(player_id, {"maReport": "130000|false|0|60000"}, flow)
+    assert shared_store.get_report(player_id)["trackOffsetMs"] == 200_000
+    assert util._paused_offset_ms(player_id) == 200_000
 
 
 def test_component_side_acceptance_holds_paused_position():

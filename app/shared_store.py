@@ -88,6 +88,7 @@ def set_report(
     queue_item_id=None,
     anchor_at=None,
     resumed_at=None,
+    sample_key=None,
 ):
     if not player_id or not math.isfinite(offset_ms) or offset_ms < 0:
         return
@@ -101,6 +102,7 @@ def set_report(
             "queueItemId": queue_item_id,
             "anchorAt": anchor_at,
             "resumedAt": resumed_at,
+            "sampleKey": sample_key,
         }
 
 
