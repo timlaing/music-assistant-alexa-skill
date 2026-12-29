@@ -484,11 +484,13 @@ class PauseIntentHandler(AbstractRequestHandler):
 
         _sync_to_ma_unless_echo(handler_input, "pause")
 
+        device_id = _device_id_from(handler_input)
         return util.pause(
             text=None,
             response_builder=handler_input.response_builder,
             supports_apl=_supports_apl(handler_input),
             session_new=session_new,
+            player_id=device_mapping.get_player_for_device(device_id),
         )
 
 

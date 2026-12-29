@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import logging
+import math
 import threading
 from urllib.parse import urlsplit, urlunsplit
 
@@ -358,12 +359,37 @@ def stop(text, response_builder):
     return response_builder.response
 
 
-def pause(text, response_builder, supports_apl=False, session_new=False):
+def _paused_offset_ms(player_id):
+    """Return the screen's authoritative paused position for the current stream."""
+    import shared_store
+
+    report = shared_store.get_report(player_id) if player_id else None
+    if not report or report.get("activity") != "PAUSED":
+        return None
+    offset = report.get("offsetMs")
+    if isinstance(offset, bool) or not isinstance(offset, (int, float)):
+        return None
+    if not math.isfinite(offset) or offset < 0:
+        return None
+    current = shared_store.stream_key(data.get_info().get("audioSources"))
+    reported = shared_store.stream_key(report.get("streamUrl"))
+    if current and reported and current != reported:
+        return None
+    return int(offset)
+
+
+def pause(
+    text, response_builder, supports_apl=False, session_new=False, player_id=None
+):
     if supports_apl and apl_enabled():
         try:
             if session_new:
                 try:
-                    add_apl(response_builder, start_paused=True)
+                    add_apl(
+                        response_builder,
+                        start_paused=True,
+                        paused_offset_ms=_paused_offset_ms(player_id),
+                    )
                 except Exception:
                     logging.exception("Failed to re-render APL on session new")
                 response_builder.set_should_end_session(False)

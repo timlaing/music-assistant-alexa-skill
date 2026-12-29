@@ -89,6 +89,12 @@
           "description": "True for MA's unbounded live stream paths, where ControlMedia seek is disabled.",
           "type": "boolean",
           "default": false
+        },
+        {
+          "name": "paused",
+          "description": "True while playback is paused, so refresh ticks do not age the progress anchor.",
+          "type": "boolean",
+          "default": false
         }
       ],
       "item": [
@@ -109,14 +115,19 @@
               "value": false
             },
             {
+              "name": "paused",
+              "type": "boolean",
+              "value": "${paused}"
+            },
+            {
               "name": "timingAnchor",
               "type": "number",
-              "value": "${Math.min(durationMs > 0 ? durationMs : elapsedMs + timingAgeMs, elapsedMs + timingAgeMs)}"
+              "value": "${Math.min(durationMs > 0 ? durationMs : elapsedMs + (paused ? 0 : timingAgeMs), elapsedMs + (paused ? 0 : timingAgeMs))}"
             },
             {
               "name": "videoProgressValue",
               "type": "number",
-              "value": "${timingAnchor}"
+              "value": "${paused ? progressAnchor : timingAnchor}"
             },
             {
               "name": "mediaTotalMs",
@@ -141,7 +152,7 @@
             {
               "name": "lastTimingStamp",
               "type": "number",
-              "value": "${timingStamp}"
+              "value": 0
             },
             {
               "name": "wasPaused",
@@ -301,6 +312,11 @@
                         },
                         {
                           "type": "SetValue",
+                          "property": "paused",
+                          "value": false
+                        },
+                        {
+                          "type": "SetValue",
                           "property": "anchorTime",
                           "value": "${utcTime}"
                         },
@@ -326,7 +342,17 @@
                         {
                           "type": "SetValue",
                           "property": "progressAnchor",
-                          "value": "${videoProgressValue}"
+                          "value": "${event.currentTime}"
+                        },
+                        {
+                          "type": "SetValue",
+                          "property": "videoProgressValue",
+                          "value": "${event.currentTime}"
+                        },
+                        {
+                          "type": "SetValue",
+                          "property": "paused",
+                          "value": true
                         },
                         {
                           "type": "SetValue",
@@ -345,6 +371,11 @@
                           "componentId": "maReport",
                           "property": "text",
                           "value": "${event.currentTime}|${event.paused ? 'false' : 'true'}|0|${utcTime}"
+                        },
+                        {
+                          "type": "SetValue",
+                          "property": "paused",
+                          "value": "${event.paused}"
                         },
                         {
                           "type": "SetValue",
@@ -589,6 +620,7 @@
         "timingAgeMs": 0,
         "timingStamp": 0,
         "liveStream": false,
+        "paused": false,
         "audioControlType": "skip",
         "sliderType": "indeterminate"
       }

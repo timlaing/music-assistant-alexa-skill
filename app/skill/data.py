@@ -69,6 +69,15 @@ def _milliseconds(value):
     return int(value)
 
 
+def _elapsed_ms(value):
+    """Return a finite, non-negative millisecond position, or None when unusable."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return int(value)
+
+
 def _timing_age_ms(payload):
     """Age of MA's timing sample in ms, so a delayed render starts at the right position.
 
@@ -98,8 +107,9 @@ def _metadata(payload):
     url = re.sub(r"(?i)\.flac(?=$|\?)", ".mp3", payload.get("streamUrl") or "")
     # AlexaSlider and the Video component both work in milliseconds.
     duration = _milliseconds(payload.get("durationMs"))
-    elapsed = _milliseconds(payload.get("elapsedMs"))
-    if duration:
+    elapsed_sample = _elapsed_ms(payload.get("elapsedMs"))
+    elapsed = elapsed_sample or 0
+    if duration and elapsed:
         elapsed = min(elapsed, duration)
     # MA player snapshots carry a monotonic `version`; that is the timingStamp
     # the APL screen watches to re-anchor its clock on fresh pushes. The
@@ -119,7 +129,9 @@ def _metadata(payload):
         # the APL screen advances elapsed time locally between updates.
         "durationMs": duration,
         "elapsedMs": elapsed,
-        "timingAgeMs": _timing_age_ms(payload),
+        # Only a real position sample may be aged; a missing elapsedMs must not
+        # turn the render delay into a fabricated playback position.
+        "timingAgeMs": _timing_age_ms(payload) if elapsed_sample is not None else 0,
         "timingStamp": version
         if isinstance(version, int) and not isinstance(version, bool)
         else 0,

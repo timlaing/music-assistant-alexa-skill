@@ -146,13 +146,14 @@ def test_add_apl_drives_slider_from_track_timing():
     assert item["sliderType"] == "determinate"
 
     binds = _bind(document)
+    assert binds["paused"] == "${paused}"
     assert binds["timingAnchor"] == (
-        "${Math.min(durationMs > 0 ? durationMs : elapsedMs + timingAgeMs, elapsedMs + timingAgeMs)}"
+        "${Math.min(durationMs > 0 ? durationMs : elapsedMs + (paused ? 0 : timingAgeMs), elapsedMs + (paused ? 0 : timingAgeMs))}"
     )
-    assert binds["videoProgressValue"] == "${timingAnchor}"
+    assert binds["videoProgressValue"] == "${paused ? progressAnchor : timingAnchor}"
     assert binds["progressAnchor"] == "${timingAnchor}"
     assert binds["anchorTime"] == "${utcTime}"
-    assert binds["lastTimingStamp"] == "${timingStamp}"
+    assert binds["lastTimingStamp"] == 0
     assert binds["wasPaused"] is False
     assert binds["mediaTotalMs"] == 0
     assert binds["videoTotalValue"] == (
@@ -608,3 +609,81 @@ def test_oversized_timing_values_do_not_break_alexa_push():
     from music_assistant_api import ma_routes
 
     assert ma_routes.track_timing({"durationMs": 10**400, "elapsedMs": 10**400}) == {}
+
+
+def test_sample_age_requires_a_valid_elapsed_sample():
+    pushed_at = time.time() - 60
+    missing = data._metadata(
+        {"streamUrl": STREAM, "durationMs": 395000, "timestamp": pushed_at}
+    )
+    assert missing["elapsedMs"] == 0
+    assert missing["timingAgeMs"] == 0
+    invalid = data._metadata(
+        {
+            "streamUrl": STREAM,
+            "durationMs": 395000,
+            "elapsedMs": "unknown",
+            "timestamp": pushed_at,
+        }
+    )
+    assert invalid["timingAgeMs"] == 0
+    explicit_zero = data._metadata(
+        {
+            "streamUrl": STREAM,
+            "durationMs": 395000,
+            "elapsedMs": 0,
+            "timestamp": pushed_at,
+        }
+    )
+    assert 59000 <= explicit_zero["timingAgeMs"] <= 61000
+
+
+def test_paused_document_holds_position_across_refreshes():
+    builder = ResponseFactory()
+    apl.add_apl(builder)
+    document = _directive(builder).document
+    video = _video(document)
+    binds = _bind(document)
+    assert "(paused ? 0 : timingAgeMs)" in binds["timingAnchor"]
+    assert binds["videoProgressValue"] == "${paused ? progressAnchor : timingAnchor}"
+    on_pause = {
+        command.get("property"): command.get("value")
+        for command in video["onPause"]
+        if command.get("type") == "SetValue"
+    }
+    assert on_pause["progressAnchor"] == "${event.currentTime}"
+    assert on_pause["videoProgressValue"] == "${event.currentTime}"
+    assert on_pause["paused"] is True
+    assert [
+        command.get("property")
+        for command in video["onTimeUpdate"]
+        if command.get("property") == "paused"
+    ] == ["paused"]
+    assert video["onTimeUpdate"][1]["value"] == "${event.paused}"
+    play = video["onPlay"]
+    assert next(c for c in play if c.get("property") == "progressAnchor")["value"] == (
+        "${videoProgressValue}"
+    )
+    assert next(c for c in play if c.get("property") == "paused")["value"] is False
+
+
+def test_paused_session_new_render_uses_reported_offset(monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    shared_store.set_ma({"streamUrl": STREAM, "durationMs": 395000, "elapsedMs": 22000})
+    player_id = "Echo Dot 1"
+    shared_store.set_report(player_id, "PAUSED", 110_000, STREAM)
+    data.select_stream(shared_store.get_ma())
+    builder = ResponseFactory()
+    util.pause(None, builder, supports_apl=True, session_new=True, player_id=player_id)
+    item = _directive(builder).document["mainTemplate"]["items"][0]
+    assert item["paused"] is True
+    assert item["elapsedMs"] == 110_000
+    assert item["timingAgeMs"] == 0
+    # A report for a different stream is never reused as the paused position.
+    shared_store.set_report(
+        player_id, "PAUSED", 110_000, "http://ma.local:8097/other.mp3"
+    )
+    builder = ResponseFactory()
+    util.pause(None, builder, supports_apl=True, session_new=True, player_id=player_id)
+    item = _directive(builder).document["mainTemplate"]["items"][0]
+    assert item["elapsedMs"] == 22000
