@@ -268,9 +268,9 @@ def test_update_apl_metadata_refreshes_timing_without_resetting_progress(monkeyp
     util.update_apl_metadata(builder)
     commands = _commands(builder)
     assert _property(commands, "AudioPlayerRoot", "durationMs") == 395000
-    assert _property(commands, "AudioPlayerRoot", "elapsedMs") == 22000
+    assert _property(commands, "AudioPlayerRoot", "incomingElapsedMs") == 22000
     assert (
-        _property(commands, "AudioPlayerRoot", "timingStamp")
+        _property(commands, "AudioPlayerRoot", "incomingTimingStamp")
         == shared_store.get_ma()["version"]
     )
     assert _property(commands, "AudioPlayerRoot", "sliderType") == "determinate"
@@ -328,7 +328,7 @@ def test_metadata_refresh_delivers_new_track_timing(client, monkeypatch):
         for command in directive.get("commands", [])
     ]
     assert _property(commands, "AudioPlayerRoot", "durationMs") == 210000
-    assert _property(commands, "AudioPlayerRoot", "elapsedMs") == 3000
+    assert _property(commands, "AudioPlayerRoot", "incomingElapsedMs") == 3000
     assert _property(commands, "AudioPlayerRoot", "sliderType") == "determinate"
     assert _property(commands, "AudioPlayerRoot", "audioControlType") == "none"
 
@@ -697,7 +697,8 @@ def test_paused_session_new_render_uses_reported_offset(monkeypatch):
     assert item["elapsedMs"] == 110_000
     assert item["timingAgeMs"] == 0
     assert item["queueItemId"] == "item-A"
-    assert item["lastQueueItemId"] == "item-A"
+    assert item["incomingQueueItemId"] == "item-A"
+    assert item["incomingElapsedMs"] == 110_000
     # A report for a different stream is never reused as the paused position.
     shared_store.set_report(
         player_id, "PAUSED", 110_000, "http://ma.local:8097/other.mp3"
@@ -720,19 +721,28 @@ def test_refresh_does_not_overwrite_paused_elapsed(monkeypatch):
     )
     builder = ResponseFactory()
     util.update_apl_metadata(builder)
-    elapsed = next(
+    staged = _commands(builder)
+    assert _property(staged, "AudioPlayerRoot", "incomingElapsedMs") == 22000
+    assert _property(staged, "AudioPlayerRoot", "incomingTimingStamp") == 5
+    # The refresh only stages timing; component-side acceptance evaluates the
+    # live paused state in document component scope.
+    document = apl._load_apl_template()
+    video = _video(document)
+    guard = "${!paused || incomingQueueItemId != acceptedQueueItemId}"
+    accept = [
         c
-        for c in _commands(builder)
-        if c.get("type") == "SetValue" and c.get("property") == "elapsedMs"
-    )
-    guard = "${!paused || queueItemId != lastQueueItemId}"
-    assert elapsed["when"] == guard
-    stamp = next(
-        c
-        for c in _commands(builder)
-        if c.get("type") == "SetValue" and c.get("property") == "timingStamp"
-    )
-    assert stamp["when"] == guard
+        for c in video["onTimeUpdate"]
+        if c.get("when") == guard and c.get("property") in ("elapsedMs", "timingStamp")
+    ]
+    assert {c["property"] for c in accept} == {"elapsedMs", "timingStamp"}
+    assert {c["value"] for c in accept} == {
+        "${incomingElapsedMs}",
+        "${incomingTimingStamp}",
+    }
+    binds = _bind(document)
+    assert binds["acceptedQueueItemId"] == "${queueItemId}"
+    assert binds["elapsedMs"] == "${elapsedMs}"
+    assert binds["timingStamp"] == "${timingStamp}"
 
 
 def test_paused_report_matches_playback_query_and_flow_clock():
@@ -778,7 +788,8 @@ def test_paused_report_matches_playback_query_and_flow_clock():
     assert util._paused_offset_ms(player_id) is None
     # The screen report handler derives a track-relative offset for flow pauses.
     components = {"maReport": f"900000|false|0|{int(time.time() * 1000)}"}
-    lambda_function._record_screen_report(player_id, components, flow)
+    aged_info = data._metadata({**snapshot, "timestamp": time.time() - 60})
+    lambda_function._record_screen_report(player_id, components, flow, aged_info)
     report = shared_store.get_report(player_id)
     assert report["offsetMs"] == 900_000
     assert 80_000 <= report["trackOffsetMs"] <= 95_000
@@ -806,7 +817,7 @@ def test_paused_report_matches_playback_query_and_flow_clock():
         queue_item_id="item-A",
     )
     later = {"maReport": f"1280000|false|0|{int(time.time() * 1000)}"}
-    lambda_function._record_screen_report(player_id, later, flow)
+    lambda_function._record_screen_report(player_id, later, flow, aged_info)
     assert shared_store.get_report(player_id)["trackOffsetMs"] > 75_000
     # An empty queue-item identity never reuses the previous track's offset.
     data.select_stream({**snapshot, "queueItemId": ""})
@@ -825,3 +836,56 @@ def test_paused_report_matches_playback_query_and_flow_clock():
     lambda_function._record_screen_report(player_id, components, bounded)
     assert shared_store.get_report(player_id)["trackOffsetMs"] is None
     assert util._paused_offset_ms(player_id) == 900_000
+
+
+def test_paused_playing_paused_advances_only_playing_time(monkeypatch):
+    from skill import lambda_function
+
+    flow = "https://streams.example.com/flow/session/queue/item/Echo.mp3?token=new"
+    player_id = "Echo Dot 1"
+    snapshot = {
+        "streamUrl": flow,
+        "queueItemId": "item-A",
+        "durationMs": 395000,
+        "elapsedMs": 22000,
+        "timestamp": 0,
+    }
+    clock = {"now": 0.0}
+    monkeypatch.setattr(lambda_function.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(data.time, "time", lambda: clock["now"])
+    shared_store.set_ma(snapshot)
+    data.select_stream(snapshot)
+    report = lambda_function._record_screen_report
+
+    # t=0: MA pushes 22000 ms; t=30 s: first pause -> 52000 ms anchor.
+    clock["now"] = 30.0
+    report(player_id, {"maReport": "100000|false|0|30000"}, flow)
+    assert shared_store.get_report(player_id)["trackOffsetMs"] == 52_000
+    # t=40 s: playback resumes; t=60 s: second pause -> 72000 ms (10 s playing).
+    clock["now"] = 40.0
+    report(player_id, {"maReport": "110000|true|0|40000"}, flow)
+    clock["now"] = 60.0
+    report(player_id, {"maReport": "130000|false|0|60000"}, flow)
+    assert shared_store.get_report(player_id)["trackOffsetMs"] == 72_000
+    assert util._paused_offset_ms(player_id) == 72_000
+
+
+def test_component_side_acceptance_holds_paused_position():
+    """A paused 110000 ms position is not replaced by a 22000 ms refresh."""
+    document = apl._load_apl_template()
+    video = _video(document)
+    guard = "${!paused || incomingQueueItemId != acceptedQueueItemId}"
+    accept = {
+        c["property"]: c["value"]
+        for c in video["onTimeUpdate"]
+        if c.get("when") == guard
+    }
+    assert accept == {
+        "elapsedMs": "${incomingElapsedMs}",
+        "timingStamp": "${incomingTimingStamp}",
+    }
+    # With paused=true and same queue item, the guard is false and the paused
+    # render's elapsedMs/timingStamp binds remain untouched.
+    assert _bind(document)["timingAnchor"].startswith(
+        "${Math.min(durationMs > 0 ? durationMs : elapsedMs + (paused ? 0 : timingAgeMs)"
+    )

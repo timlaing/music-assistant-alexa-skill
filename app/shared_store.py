@@ -86,6 +86,8 @@ def set_report(
     observed_at=None,
     track_offset_ms=None,
     queue_item_id=None,
+    anchor_at=None,
+    resumed_at=None,
 ):
     if not player_id or not math.isfinite(offset_ms) or offset_ms < 0:
         return
@@ -97,6 +99,8 @@ def set_report(
             "streamUrl": stream_url,
             "trackOffsetMs": track_offset_ms,
             "queueItemId": queue_item_id,
+            "anchorAt": anchor_at,
+            "resumedAt": resumed_at,
         }
 
 

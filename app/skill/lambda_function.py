@@ -744,32 +744,83 @@ def _report_clock(parts):
     return stamp if abs(time.time() - stamp) < 10 else None
 
 
-def _paused_track_offset(player_id, info, stream_url, offset_ms):
-    """Derive a track-relative offset for cumulative /flow/ stream pauses."""
-    if info.get("durationMs", 0) <= 0 or util._playback_identity(
-        info.get("audioSources")
-    ) != util._playback_identity(stream_url):
-        return None
-    queue_item_id = info.get("queueItemId")
+def _report_tracking(player_id, activity, info, stream_url, offset_ms):
+    """Track-relative anchor and pause/resume timing for a screen report."""
+    empty = {
+        "track_offset_ms": None,
+        "queue_item_id": None,
+        "anchor_at": None,
+        "resumed_at": None,
+    }
     previous = shared_store.get_report(player_id) or {}
-    if (
-        queue_item_id
-        and previous.get("activity") == "PAUSED"
-        and previous.get("trackOffsetMs") is not None
+    same_stream = util._playback_identity(previous.get("streamUrl")) == (
+        util._playback_identity(stream_url)
+    )
+    queue_item_id = info.get("queueItemId")
+    same_track = (
+        bool(queue_item_id)
+        and same_stream
         and previous.get("queueItemId") == queue_item_id
-        and previous.get("offsetMs") == int(offset_ms)
-        and util._playback_identity(previous.get("streamUrl"))
-        == util._playback_identity(stream_url)
+    )
+    now = time.time()
+    if activity == "PLAYING":
+        if not same_track:
+            return empty
+        return {
+            "track_offset_ms": previous.get("trackOffsetMs"),
+            "queue_item_id": queue_item_id,
+            "anchor_at": previous.get("anchorAt"),
+            "resumed_at": now,
+        }
+    duration = info.get("durationMs", 0)
+    if duration <= 0 or util._playback_identity(info.get("audioSources")) != (
+        util._playback_identity(stream_url)
     ):
-        # Retain the position captured at the pause transition; timing age
-        # keeps increasing during subsequent paused refreshes.
-        return previous["trackOffsetMs"]
+        return empty
+    if same_track:
+        if previous.get("trackOffsetMs") is not None and previous.get(
+            "offsetMs"
+        ) == int(offset_ms):
+            # Repeated paused refresh: hold the position captured at the pause.
+            return {
+                "track_offset_ms": previous["trackOffsetMs"],
+                "queue_item_id": queue_item_id,
+                "anchor_at": previous.get("anchorAt"),
+                "resumed_at": None,
+            }
+        if (
+            previous.get("anchorAt") is not None
+            and previous.get("resumedAt") is not None
+        ):
+            # A later pause after resume: advance only by time spent playing.
+            playing_ms = max(0, (now - previous["resumedAt"]) * 1000)
+            return {
+                "track_offset_ms": int(
+                    min((previous.get("trackOffsetMs") or 0) + playing_ms, duration)
+                ),
+                "queue_item_id": queue_item_id,
+                "anchor_at": now,
+                "resumed_at": None,
+            }
     if "/flow/" in urlsplit(stream_url).path.lower():
-        return min(info["elapsedMs"] + info["timingAgeMs"], info["durationMs"])
-    return None
+        return {
+            "track_offset_ms": int(
+                min(info["elapsedMs"] + info["timingAgeMs"], duration)
+            ),
+            "queue_item_id": queue_item_id,
+            "anchor_at": now,
+            "resumed_at": None,
+        }
+    # Bounded streams already report a track-relative offset from the device.
+    return {
+        "track_offset_ms": None,
+        "queue_item_id": queue_item_id,
+        "anchor_at": None,
+        "resumed_at": None,
+    }
 
 
-def _record_screen_report(player_id, components, stream_url):
+def _record_screen_report(player_id, components, stream_url, info=None):
     """Store the screen's position and playing state from its hidden report."""
     report = components.get("maReport") if isinstance(components, dict) else None
     if not isinstance(report, str) or "|" not in report:
@@ -780,21 +831,20 @@ def _record_screen_report(player_id, components, stream_url):
     except ValueError:
         return
     activity = "PLAYING" if parts[1].strip().lower() == "true" else "PAUSED"
-    track_offset_ms = None
-    queue_item_id = None
-    if activity == "PAUSED":
-        # Bounded streams already report a track-relative offset from the device.
-        info = data.get_info()
-        queue_item_id = info.get("queueItemId")
-        track_offset_ms = _paused_track_offset(player_id, info, stream_url, offset_ms)
+    tracking = _report_tracking(
+        player_id,
+        activity,
+        info if info is not None else data._metadata(shared_store.get_ma()),
+        stream_url,
+        offset_ms,
+    )
     shared_store.set_report(
         player_id,
         activity,
         offset_ms,
         stream_url,
         observed_at=_report_clock(parts),
-        track_offset_ms=track_offset_ms,
-        queue_item_id=queue_item_id,
+        **tracking,
     )
 
 
@@ -837,7 +887,9 @@ def _handle_live_page(handler_input, player_id):
     store = shared_store.get_player_snapshot(player_id) or {}
     rendered = shared_store.rendered_stream(player_id, store.get("streamUrl"))
     components = getattr(handler_input.request_envelope.request, "components", None)
-    _record_screen_report(player_id, components, rendered)
+    _record_screen_report(
+        player_id, components, rendered, data._metadata(store or shared_store.get_ma())
+    )
     actions = shared_store.pop_pending(player_id)
     if not actions:
         return None

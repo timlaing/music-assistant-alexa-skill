@@ -464,10 +464,8 @@ def _apl_timing_commands(info):
         {
             "type": "SetValue",
             "componentId": "AudioPlayerRoot",
-            "property": "elapsedMs",
-            # A paused render holds its captured position until a new queue item
-            # arrives; refreshing the stored push elapsedMs would move it back.
-            "when": "${!paused || queueItemId != lastQueueItemId}",
+            "property": "incomingElapsedMs",
+            # Staged for component-side acceptance against the live paused state.
             "value": elapsed,
         },
         {
@@ -479,20 +477,13 @@ def _apl_timing_commands(info):
         {
             "type": "SetValue",
             "componentId": "AudioPlayerRoot",
-            "property": "timingStamp",
-            "when": "${!paused || queueItemId != lastQueueItemId}",
+            "property": "incomingTimingStamp",
             "value": info.get("timingStamp") or 0,
         },
         {
             "type": "SetValue",
             "componentId": "AudioPlayerRoot",
-            "property": "queueItemId",
-            "value": info.get("queueItemId") or "",
-        },
-        {
-            "type": "SetValue",
-            "componentId": "AudioPlayerRoot",
-            "property": "lastQueueItemId",
+            "property": "incomingQueueItemId",
             "value": info.get("queueItemId") or "",
         },
         {

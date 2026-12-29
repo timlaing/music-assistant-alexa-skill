@@ -99,7 +99,9 @@ def add_apl(response_builder, start_paused=False, paused_offset_ms=None):
                 else (metadata.get("timingAgeMs") or 0),
                 "paused": bool(start_paused),
                 "queueItemId": metadata.get("queueItemId") or "",
-                "lastQueueItemId": metadata.get("queueItemId") or "",
+                "incomingElapsedMs": elapsed,
+                "incomingTimingStamp": metadata.get("timingStamp") or 0,
+                "incomingQueueItemId": metadata.get("queueItemId") or "",
                 "timingStamp": metadata.get("timingStamp") or 0,
                 "liveStream": live_stream,
                 # Live/radio has no queue to skip; play/pause stays available.

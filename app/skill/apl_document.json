@@ -103,8 +103,20 @@
           "default": ""
         },
         {
-          "name": "lastQueueItemId",
-          "description": "Queue item identity whose timing state has already been applied.",
+          "name": "incomingElapsedMs",
+          "description": "Latest MA position staged for component-side acceptance.",
+          "type": "number",
+          "default": 0
+        },
+        {
+          "name": "incomingTimingStamp",
+          "description": "Latest MA timing stamp staged for component-side acceptance.",
+          "type": "number",
+          "default": 0
+        },
+        {
+          "name": "incomingQueueItemId",
+          "description": "Queue item identity of the staged timing sample.",
           "type": "string",
           "default": ""
         }
@@ -130,6 +142,21 @@
               "name": "paused",
               "type": "boolean",
               "value": "${paused}"
+            },
+            {
+              "name": "elapsedMs",
+              "type": "number",
+              "value": "${elapsedMs}"
+            },
+            {
+              "name": "timingStamp",
+              "type": "number",
+              "value": "${timingStamp}"
+            },
+            {
+              "name": "acceptedQueueItemId",
+              "type": "string",
+              "value": "${queueItemId}"
             },
             {
               "name": "timingAnchor",
@@ -391,6 +418,23 @@
                         },
                         {
                           "type": "SetValue",
+                          "property": "elapsedMs",
+                          "when": "${!paused || incomingQueueItemId != acceptedQueueItemId}",
+                          "value": "${incomingElapsedMs}"
+                        },
+                        {
+                          "type": "SetValue",
+                          "property": "timingStamp",
+                          "when": "${!paused || incomingQueueItemId != acceptedQueueItemId}",
+                          "value": "${incomingTimingStamp}"
+                        },
+                        {
+                          "type": "SetValue",
+                          "property": "acceptedQueueItemId",
+                          "value": "${incomingQueueItemId}"
+                        },
+                        {
+                          "type": "SetValue",
                           "property": "progressAnchor",
                           "when": "${timingStamp != lastTimingStamp}",
                           "value": "${timingAnchor}"
@@ -634,7 +678,9 @@
         "liveStream": false,
         "paused": false,
         "queueItemId": "",
-        "lastQueueItemId": "",
+        "incomingElapsedMs": 0,
+        "incomingTimingStamp": 0,
+        "incomingQueueItemId": "",
         "audioControlType": "skip",
         "sliderType": "indeterminate"
       }
