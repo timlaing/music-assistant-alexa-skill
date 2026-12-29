@@ -118,9 +118,9 @@ _NUMBERED_TITLE = re.compile(r"^\s*(\d+)\s*:\s*")
 
 def _trailing_episode(query):
     """Split a trailing episode number off a spoken series name, if present."""
-    head, sep, number = query.rstrip().rpartition(" ")
-    if sep and number.isdigit() and head.rstrip():
-        return head.rstrip(), int(number)
+    parts = query.rstrip().rsplit(None, 1)
+    if len(parts) == 2 and parts[1].isdecimal() and parts[0].rstrip():
+        return parts[0].rstrip(), int(parts[1])
     return None
 
 
@@ -201,20 +201,20 @@ def german_cardinal(value):
 
 def _labeled_episode(query, label):
     # Keep any subtitle after the longest valid number-word prefix intact.
+    # Tokenising handles repeated spaces and spaced hyphens without backtracking.
     tail = query[label.end() :]
-    run = re.match(r"\s*[a-zäöüß]+(?:[\s-][a-zäöüß]+){0,9}", tail, re.I)
-    if run:
-        for word in reversed(list(_GERMAN_WORD.finditer(run.group()))):
-            value = german_cardinal(tail[: word.end()])
-            if value is not None:
-                # Alexa sometimes inserts a second article before a series.
-                prefix = re.sub(
-                    r"^(?:der|die|das)\s+(?=(?:der|die|das)\b)",
-                    "",
-                    query[: label.end()],
-                    flags=re.I,
-                )
-                return f"{prefix} {value}{tail[word.end() :]}"
+    words = list(_GERMAN_WORD.finditer(tail))[:10]
+    for word in reversed(words):
+        value = german_cardinal(tail[: word.end()])
+        if value is not None:
+            # Alexa sometimes inserts a second article before a series.
+            prefix = re.sub(
+                r"^(?:der|die|das)\s+(?=(?:der|die|das)\b)",
+                "",
+                query[: label.end()],
+                flags=re.I,
+            )
+            return f"{prefix} {value}{tail[word.end() :]}"
     return query
 
 

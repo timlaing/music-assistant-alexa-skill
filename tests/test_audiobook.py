@@ -119,6 +119,8 @@ def test_episode_aware_exact_and_series_matching(query, names, expected):
     ("spoken", "expected"),
     [
         ("bibi und tina folge ein hundert dreizehn", "bibi und tina folge 113"),
+        ("bibi und tina folge ein  hundert dreizehn", "bibi und tina folge 113"),
+        ("bibi und tina folge ein - hundert - dreizehn", "bibi und tina folge 113"),
         ("bibi und tina ein hundert dreizehn", "bibi und tina 113"),
         ("bibi und tina folge einhundertdreizehn", "bibi und tina folge 113"),
         ("bibi und tina folge hundert dreizehn", "bibi und tina folge 113"),
@@ -147,6 +149,12 @@ def test_episode_aware_exact_and_series_matching(query, names, expected):
 )
 def test_normalize_spoken_german_episode(spoken, expected):
     assert v.normalize_spoken_episode(spoken) == expected
+
+
+def test_trailing_episode_handles_unicode_whitespace_and_nondecimal_digits():
+    assert v.audiobook_request_parts("Bibi und Tina\u00a0113") == ("bibitina", 113, "")
+    assert v.audiobook_request_parts("Series\t23") == ("series", 23, "")
+    assert v.audiobook_request_parts("Series ²") == ("", None, "series2")
 
 
 @pytest.mark.parametrize(
