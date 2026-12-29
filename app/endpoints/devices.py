@@ -229,29 +229,33 @@ def _save_error(player_id, user_id, manual, players):
     return None
 
 
+def _submitted_user(form):
+    """Return (user_id, manual) for the user field submitted with the form."""
+    # A manual ID is explicit: a stale dropdown submission is not silently
+    # accepted if the user list has gone offline since the page was loaded.
+    if "user_id" not in form and "raw_user_id" in form:
+        return (form.get("raw_user_id") or "").strip(), True
+    if "user_id" in form:
+        return (form.get("user_id") or "").strip(), False
+    return None, False
+
+
 @devices_bp.route("/devices", methods=["POST"])
 def devices_save():
-    device_id = (request.form.get("device_id") or "").strip()
-    player_id = (request.form.get("player_id") or "").strip()
+    form = request.form
+    device_id = (form.get("device_id") or "").strip()
+    player_id = (form.get("player_id") or "").strip()
     if device_id:
-        # A manual ID is explicit: a stale dropdown submission is not silently
-        # accepted if the user list has gone offline since the page was loaded.
-        manual = "raw_user_id" in request.form and "user_id" not in request.form
-        field = "raw_user_id" if manual else "user_id"
-        user_id = (
-            (request.form.get(field) or "").strip()
-            if "user_id" in request.form or manual
-            else None
-        )
+        user_id, manual = _submitted_user(form)
         error = _save_error(player_id, user_id, manual, ma_control.list_ma_players())
         if error:
             return redirect(url_for(_DEVICES_PAGE, error=error))
+        player = player_id or None
+        user = user_id or None
         success = (
-            device_mapping.set_player_for_device(
-                device_id, player_id or None, user_id or None
-            )
+            device_mapping.set_player_for_device(device_id, player, user)
             if user_id is not None
-            else device_mapping.set_player_for_device(device_id, player_id or None)
+            else device_mapping.set_player_for_device(device_id, player)
         )
         if not success:
             return redirect(url_for(_DEVICES_PAGE, error="save-failed"))

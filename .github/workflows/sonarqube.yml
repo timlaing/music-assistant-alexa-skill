@@ -72,15 +72,18 @@ jobs:
           fi
           HEAD_REF="$PR_HEAD_REF"
           BASE_REF="$PR_BASE_REF"
+          PR_STATE=""
           if [[ -z "$PR_NUMBER" ]]; then
-            # workflow_run.pull_requests is empty for fork PRs; resolve via the API.
+            # workflow_run.pull_requests is empty for fork PRs and for PRs that
+            # were merged/closed before this workflow started; resolve via the API.
             PR_FILE="$(mktemp)"
-            gh pr list --state open --json number,headRefName,headRefOid,baseRefName > "$PR_FILE"
+            gh pr list --state all --limit 100 --json number,headRefName,headRefOid,baseRefName,state > "$PR_FILE"
             PR_MATCH="$(jq -c ".[] | select(.headRefOid == \"$HEAD_SHA\")" "$PR_FILE" | head -n 1)"
             if [[ -n "$PR_MATCH" ]]; then
               PR_NUMBER="$(jq -r '.number' <<< "$PR_MATCH")"
               HEAD_REF="$(jq -r '.headRefName' <<< "$PR_MATCH")"
               BASE_REF="$(jq -r '.baseRefName' <<< "$PR_MATCH")"
+              PR_STATE="$(jq -r '.state' <<< "$PR_MATCH")"
             fi
           fi
           if [[ -z "$PR_NUMBER" || -z "$HEAD_REF" || -z "$BASE_REF" ]]; then
@@ -89,6 +92,14 @@ jobs:
           [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "Invalid PR number"; exit 1; }
           [[ "$HEAD_REF" =~ ^[a-zA-Z0-9][a-zA-Z0-9/_.-]*$ ]] || { echo "Invalid head branch"; exit 1; }
           [[ "$BASE_REF" =~ ^[a-zA-Z0-9][a-zA-Z0-9/_.-]*$ ]] || { echo "Invalid base branch"; exit 1; }
+          if [[ -z "$PR_STATE" ]]; then
+            PR_STATE="$(gh pr view "$PR_NUMBER" --json state --jq .state || echo OPEN)"
+          fi
+          if [[ "$PR_STATE" != "OPEN" ]]; then
+            echo "Pull request #$PR_NUMBER is $PR_STATE; skipping PR analysis"
+            echo "skip-pr-scan=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           echo "pr-number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
           echo "head-ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
           echo "base-ref=$BASE_REF" >> "$GITHUB_OUTPUT"
@@ -109,7 +120,7 @@ jobs:
             -Dsonar.qualitygate.wait=true
 
       - name: SonarQube Scan (pull request)
-        if: github.event.workflow_run.event == 'pull_request'
+        if: github.event.workflow_run.event == 'pull_request' && steps.validate.outputs.skip-pr-scan != 'true'
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         with:
           args: >-
