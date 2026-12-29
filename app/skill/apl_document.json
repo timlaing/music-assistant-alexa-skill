@@ -342,12 +342,12 @@
                         {
                           "type": "SetValue",
                           "property": "progressAnchor",
-                          "value": "${event.currentTime}"
+                          "value": "${durationMs > 0 ? videoProgressValue : event.currentTime}"
                         },
                         {
                           "type": "SetValue",
                           "property": "videoProgressValue",
-                          "value": "${event.currentTime}"
+                          "value": "${durationMs > 0 ? videoProgressValue : event.currentTime}"
                         },
                         {
                           "type": "SetValue",

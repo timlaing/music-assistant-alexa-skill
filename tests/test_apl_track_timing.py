@@ -651,9 +651,18 @@ def test_paused_document_holds_position_across_refreshes():
         for command in video["onPause"]
         if command.get("type") == "SetValue"
     }
-    assert on_pause["progressAnchor"] == "${event.currentTime}"
-    assert on_pause["videoProgressValue"] == "${event.currentTime}"
+    assert on_pause["progressAnchor"] == (
+        "${durationMs > 0 ? videoProgressValue : event.currentTime}"
+    )
+    assert on_pause["videoProgressValue"] == (
+        "${durationMs > 0 ? videoProgressValue : event.currentTime}"
+    )
     assert on_pause["paused"] is True
+    assert any(
+        command.get("componentId") == "maReport"
+        and "${event.currentTime}|false|0|${utcTime}" == command.get("value")
+        for command in video["onPause"]
+    )
     assert [
         command.get("property")
         for command in video["onTimeUpdate"]
@@ -669,9 +678,10 @@ def test_paused_document_holds_position_across_refreshes():
 
 def test_paused_session_new_render_uses_reported_offset(monkeypatch):
     monkeypatch.setenv("ENABLE_APL", "true")
-    shared_store.set_ma({"streamUrl": STREAM, "durationMs": 395000, "elapsedMs": 22000})
+    track = "https://streams.example.com/music/single/session/queue/item/Echo.mp3"
+    shared_store.set_ma({"streamUrl": track, "durationMs": 395000, "elapsedMs": 22000})
     player_id = "Echo Dot 1"
-    shared_store.set_report(player_id, "PAUSED", 110_000, STREAM)
+    shared_store.set_report(player_id, "PAUSED", 110_000, track)
     data.select_stream(shared_store.get_ma())
     builder = ResponseFactory()
     util.pause(None, builder, supports_apl=True, session_new=True, player_id=player_id)
@@ -687,3 +697,59 @@ def test_paused_session_new_render_uses_reported_offset(monkeypatch):
     util.pause(None, builder, supports_apl=True, session_new=True, player_id=player_id)
     item = _directive(builder).document["mainTemplate"]["items"][0]
     assert item["elapsedMs"] == 22000
+
+
+def test_refresh_does_not_overwrite_paused_elapsed(monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    data._request_info.set(
+        {
+            "durationMs": 395000,
+            "elapsedMs": 22000,
+            "timingStamp": 5,
+            "liveStream": False,
+        }
+    )
+    builder = ResponseFactory()
+    util.update_apl_metadata(builder)
+    elapsed = next(
+        c
+        for c in _commands(builder)
+        if c.get("type") == "SetValue" and c.get("property") == "elapsedMs"
+    )
+    assert elapsed["when"] == "${!paused}"
+
+
+def test_paused_report_matches_playback_query_and_flow_clock():
+    from skill import lambda_function
+
+    flow = "https://streams.example.com/flow/session/queue/item/Echo.mp3?token=new"
+    player_id = "Echo Dot 1"
+    snapshot = {
+        "streamUrl": flow,
+        "durationMs": 395000,
+        "elapsedMs": 22000,
+        "timestamp": time.time() - 60,
+    }
+    shared_store.set_ma(snapshot)
+    data.select_stream(snapshot)
+    shared_store.set_report(player_id, "PAUSED", 900_000, flow)
+    # A raw cumulative flow offset must not be used as track elapsed time.
+    assert util._paused_offset_ms(player_id) is None
+    # A report recorded with a track-relative offset uses that instead.
+    shared_store.set_report(player_id, "PAUSED", 900_000, flow, track_offset_ms=88_000)
+    assert util._paused_offset_ms(player_id) == 88_000
+    # A changed playback query invalidates the old paused report.
+    shared_store.set_report(
+        player_id,
+        "PAUSED",
+        900_000,
+        flow.replace("token=new", "token=old"),
+        track_offset_ms=88_000,
+    )
+    assert util._paused_offset_ms(player_id) is None
+    # The screen report handler derives a track-relative offset for pauses.
+    components = {"maReport": f"900000|false|0|{int(time.time() * 1000)}"}
+    lambda_function._record_screen_report(player_id, components, flow)
+    report = shared_store.get_report(player_id)
+    assert report["offsetMs"] == 900_000
+    assert 80_000 <= report["trackOffsetMs"] <= 95_000

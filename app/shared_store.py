@@ -78,7 +78,14 @@ def pop_pending(player_id):
         return _pending.pop(player_id, [])
 
 
-def set_report(player_id, activity, offset_ms, stream_url, observed_at=None):
+def set_report(
+    player_id,
+    activity,
+    offset_ms,
+    stream_url,
+    observed_at=None,
+    track_offset_ms=None,
+):
     if not player_id or not math.isfinite(offset_ms) or offset_ms < 0:
         return
     with _live_lock:
@@ -87,6 +94,7 @@ def set_report(player_id, activity, offset_ms, stream_url, observed_at=None):
             "offsetMs": int(offset_ms),
             "observedAt": observed_at if observed_at is not None else time.time(),
             "streamUrl": stream_url,
+            "trackOffsetMs": track_offset_ms,
         }
 
 

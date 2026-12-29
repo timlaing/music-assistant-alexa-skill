@@ -754,8 +754,22 @@ def _record_screen_report(player_id, components, stream_url):
     except ValueError:
         return
     activity = "PLAYING" if parts[1].strip().lower() == "true" else "PAUSED"
+    track_offset_ms = None
+    if activity == "PAUSED":
+        # A continuing /flow/ stream's raw offset is cumulative across tracks;
+        # derive the track-relative paused position from MA's timing sample.
+        info = data.get_info()
+        if info.get("durationMs", 0) > 0 and info.get("audioSources") == stream_url:
+            track_offset_ms = min(
+                info["elapsedMs"] + info["timingAgeMs"], info["durationMs"]
+            )
     shared_store.set_report(
-        player_id, activity, offset_ms, stream_url, observed_at=_report_clock(parts)
+        player_id,
+        activity,
+        offset_ms,
+        stream_url,
+        observed_at=_report_clock(parts),
+        track_offset_ms=track_offset_ms,
     )
 
 
