@@ -11,6 +11,8 @@
             "start",
             "play my radio",
             "play my radio please",
+            "start my radio please",
+            "start my radio",
             "start the audio",
             "start the audio please",
             "play the audio",
@@ -204,8 +206,6 @@
           "slots": [],
           "samples": [
             "start radio",
-            "start my radio",
-            "start my radio please",
             "start the radio",
             "start the radio please"
           ]
