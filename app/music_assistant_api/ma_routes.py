@@ -1,7 +1,6 @@
 """Music Assistant stream push and snapshot endpoints."""
 
 import math
-from urllib.parse import urlsplit
 import shared_store
 from app_settings import get_setting
 from flask import jsonify, request

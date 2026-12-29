@@ -896,14 +896,18 @@ def test_fresh_ma_timing_supersedes_retained_pause_anchor(monkeypatch):
     report(player_id, {"maReport": "100000|false|0|30000"}, flow)
     clock["now"] = 40.0
     report(player_id, {"maReport": "110000|true|0|40000"}, flow)
-    # A fresh MA push for the same queue item supersedes the retained anchor.
-    clock["now"] = 60.0
-    fresh = {**snapshot, "elapsedMs": 200000, "timestamp": 60.0}
+    # A fresh MA push for the same queue item supersedes the retained anchor,
+    # even when a PLAYING report arrives between the push and the next pause.
+    clock["now"] = 55.0
+    fresh = {**snapshot, "elapsedMs": 200000, "timestamp": 55.0}
     shared_store.set_ma(fresh)
     data.select_stream(shared_store.get_ma())
-    report(player_id, {"maReport": "130000|false|0|60000"}, flow)
-    assert shared_store.get_report(player_id)["trackOffsetMs"] == 200_000
-    assert util._paused_offset_ms(player_id) == 200_000
+    report(player_id, {"maReport": "125000|true|0|55000"}, flow)
+    clock["now"] = 65.0
+    report(player_id, {"maReport": "135000|false|0|65000"}, flow)
+    expected = 200_000 + (65 - 55) * 1000
+    assert shared_store.get_report(player_id)["trackOffsetMs"] == expected
+    assert util._paused_offset_ms(player_id) == expected
 
 
 def test_partial_timing_push_preserves_retained_pause_anchor(monkeypatch):

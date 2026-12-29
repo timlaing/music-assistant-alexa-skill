@@ -758,7 +758,10 @@ def _playing_tracking(previous, info, queue_item_id, same_track, sample_key, now
     if not same_track:
         return None
     anchor = previous.get("trackOffsetMs")
-    if anchor is not None and previous.get("resumedAt") is not None:
+    if previous.get("sampleKey") != sample_key:
+        # A fresh timing sample supersedes the retained anchor.
+        anchor = None
+    elif anchor is not None and previous.get("resumedAt") is not None:
         # Advance the retained position before replacing the resume time.
         playing_ms = max(0, (now - previous["resumedAt"]) * 1000)
         anchor = min(anchor + playing_ms, info.get("durationMs", 0) or anchor)
@@ -815,6 +818,7 @@ def _report_tracking(player_id, activity, info, stream_url, offset_ms):
         same_track
         and previous.get("resumedAt") is not None
         and previous.get("sampleKey") == sample_key
+        and previous.get("trackOffsetMs") is not None
     ):
         # A later pause after resume: advance only by time spent playing.
         playing_ms = max(0, (now - previous["resumedAt"]) * 1000)
