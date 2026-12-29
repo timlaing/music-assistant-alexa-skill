@@ -376,7 +376,8 @@ def _paused_offset_ms(player_id):
     info = data.get_info()
     track_offset = report.get("trackOffsetMs")
     has_track_offset = (
-        isinstance(track_offset, (int, float))
+        bool(info.get("queueItemId"))
+        and isinstance(track_offset, (int, float))
         and not isinstance(track_offset, bool)
         and report.get("queueItemId") == info.get("queueItemId")
     )
@@ -464,9 +465,9 @@ def _apl_timing_commands(info):
             "type": "SetValue",
             "componentId": "AudioPlayerRoot",
             "property": "elapsedMs",
-            # A paused session-new render holds an authoritative paused position;
-            # refreshing the stored push elapsedMs would move the slider back.
-            "when": "${!paused}",
+            # A paused render holds its captured position until a new queue item
+            # arrives; refreshing the stored push elapsedMs would move it back.
+            "when": "${!paused || queueItemId != lastQueueItemId}",
             "value": elapsed,
         },
         {
@@ -479,8 +480,20 @@ def _apl_timing_commands(info):
             "type": "SetValue",
             "componentId": "AudioPlayerRoot",
             "property": "timingStamp",
-            "when": "${!paused}",
+            "when": "${!paused || queueItemId != lastQueueItemId}",
             "value": info.get("timingStamp") or 0,
+        },
+        {
+            "type": "SetValue",
+            "componentId": "AudioPlayerRoot",
+            "property": "queueItemId",
+            "value": info.get("queueItemId") or "",
+        },
+        {
+            "type": "SetValue",
+            "componentId": "AudioPlayerRoot",
+            "property": "lastQueueItemId",
+            "value": info.get("queueItemId") or "",
         },
         {
             "type": "SetValue",

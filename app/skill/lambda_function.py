@@ -744,17 +744,20 @@ def _report_clock(parts):
     return stamp if abs(time.time() - stamp) < 10 else None
 
 
-def _paused_track_offset(player_id, info, stream_url):
+def _paused_track_offset(player_id, info, stream_url, offset_ms):
     """Derive a track-relative offset for cumulative /flow/ stream pauses."""
     if info.get("durationMs", 0) <= 0 or util._playback_identity(
         info.get("audioSources")
     ) != util._playback_identity(stream_url):
         return None
+    queue_item_id = info.get("queueItemId")
     previous = shared_store.get_report(player_id) or {}
     if (
-        previous.get("activity") == "PAUSED"
+        queue_item_id
+        and previous.get("activity") == "PAUSED"
         and previous.get("trackOffsetMs") is not None
-        and previous.get("queueItemId") == info.get("queueItemId")
+        and previous.get("queueItemId") == queue_item_id
+        and previous.get("offsetMs") == int(offset_ms)
         and util._playback_identity(previous.get("streamUrl"))
         == util._playback_identity(stream_url)
     ):
@@ -783,7 +786,7 @@ def _record_screen_report(player_id, components, stream_url):
         # Bounded streams already report a track-relative offset from the device.
         info = data.get_info()
         queue_item_id = info.get("queueItemId")
-        track_offset_ms = _paused_track_offset(player_id, info, stream_url)
+        track_offset_ms = _paused_track_offset(player_id, info, stream_url, offset_ms)
     shared_store.set_report(
         player_id,
         activity,

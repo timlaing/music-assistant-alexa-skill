@@ -679,7 +679,14 @@ def test_paused_document_holds_position_across_refreshes():
 def test_paused_session_new_render_uses_reported_offset(monkeypatch):
     monkeypatch.setenv("ENABLE_APL", "true")
     track = "https://streams.example.com/music/single/session/queue/item/Echo.mp3"
-    shared_store.set_ma({"streamUrl": track, "durationMs": 395000, "elapsedMs": 22000})
+    shared_store.set_ma(
+        {
+            "streamUrl": track,
+            "queueItemId": "item-A",
+            "durationMs": 395000,
+            "elapsedMs": 22000,
+        }
+    )
     player_id = "Echo Dot 1"
     shared_store.set_report(player_id, "PAUSED", 110_000, track)
     data.select_stream(shared_store.get_ma())
@@ -689,6 +696,8 @@ def test_paused_session_new_render_uses_reported_offset(monkeypatch):
     assert item["paused"] is True
     assert item["elapsedMs"] == 110_000
     assert item["timingAgeMs"] == 0
+    assert item["queueItemId"] == "item-A"
+    assert item["lastQueueItemId"] == "item-A"
     # A report for a different stream is never reused as the paused position.
     shared_store.set_report(
         player_id, "PAUSED", 110_000, "http://ma.local:8097/other.mp3"
@@ -716,13 +725,14 @@ def test_refresh_does_not_overwrite_paused_elapsed(monkeypatch):
         for c in _commands(builder)
         if c.get("type") == "SetValue" and c.get("property") == "elapsedMs"
     )
-    assert elapsed["when"] == "${!paused}"
+    guard = "${!paused || queueItemId != lastQueueItemId}"
+    assert elapsed["when"] == guard
     stamp = next(
         c
         for c in _commands(builder)
         if c.get("type") == "SetValue" and c.get("property") == "timingStamp"
     )
-    assert stamp["when"] == "${!paused}"
+    assert stamp["when"] == guard
 
 
 def test_paused_report_matches_playback_query_and_flow_clock():
@@ -785,6 +795,30 @@ def test_paused_report_matches_playback_query_and_flow_clock():
     assert (
         shared_store.get_report(player_id)["trackOffsetMs"] == report["trackOffsetMs"]
     )
+    # A later pause with a changed raw stream offset re-derives the position
+    # instead of retaining the earlier pause's captured offset.
+    shared_store.set_report(
+        player_id,
+        "PAUSED",
+        900_000,
+        flow,
+        track_offset_ms=70_000,
+        queue_item_id="item-A",
+    )
+    later = {"maReport": f"1280000|false|0|{int(time.time() * 1000)}"}
+    lambda_function._record_screen_report(player_id, later, flow)
+    assert shared_store.get_report(player_id)["trackOffsetMs"] > 75_000
+    # An empty queue-item identity never reuses the previous track's offset.
+    data.select_stream({**snapshot, "queueItemId": ""})
+    shared_store.set_report(
+        player_id,
+        "PAUSED",
+        900_000,
+        flow,
+        track_offset_ms=88_000,
+        queue_item_id="item-A",
+    )
+    assert util._paused_offset_ms(player_id) is None
     # Bounded streams keep the device's track-relative offset unchanged.
     bounded = "https://streams.example.com/music/single/session/queue/item/Echo.mp3"
     data.select_stream({**snapshot, "streamUrl": bounded})

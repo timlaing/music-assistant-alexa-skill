@@ -95,6 +95,18 @@
           "description": "True while playback is paused, so refresh ticks do not age the progress anchor.",
           "type": "boolean",
           "default": false
+        },
+        {
+          "name": "queueItemId",
+          "description": "Identity of the current MA queue item, used to re-anchor on a paused track change.",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "lastQueueItemId",
+          "description": "Queue item identity whose timing state has already been applied.",
+          "type": "string",
+          "default": ""
         }
       ],
       "item": [
@@ -621,6 +633,8 @@
         "timingStamp": 0,
         "liveStream": false,
         "paused": false,
+        "queueItemId": "",
+        "lastQueueItemId": "",
         "audioControlType": "skip",
         "sliderType": "indeterminate"
       }
