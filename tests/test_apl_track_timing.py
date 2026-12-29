@@ -795,13 +795,13 @@ def test_paused_report_matches_playback_query_and_flow_clock():
     assert 80_000 <= report["trackOffsetMs"] <= 95_000
     # Subsequent paused refreshes keep the position captured at the transition.
     time.sleep(0.05)
-    lambda_function._record_screen_report(player_id, components, flow)
+    lambda_function._record_screen_report(player_id, components, flow, aged_info)
     assert (
         shared_store.get_report(player_id)["trackOffsetMs"] == report["trackOffsetMs"]
     )
     # A .flac URL is normalized to the rewritten .mp3 metadata URL.
     lambda_function._record_screen_report(
-        player_id, components, flow.replace(".mp3", ".flac")
+        player_id, components, flow.replace(".mp3", ".flac"), aged_info
     )
     assert (
         shared_store.get_report(player_id)["trackOffsetMs"] == report["trackOffsetMs"]
@@ -904,6 +904,45 @@ def test_fresh_ma_timing_supersedes_retained_pause_anchor(monkeypatch):
     report(player_id, {"maReport": "130000|false|0|60000"}, flow)
     assert shared_store.get_report(player_id)["trackOffsetMs"] == 200_000
     assert util._paused_offset_ms(player_id) == 200_000
+
+
+def test_partial_timing_push_preserves_retained_pause_anchor(monkeypatch):
+    from skill import lambda_function
+
+    flow = "https://streams.example.com/flow/session/queue/item/Echo.mp3?token=new"
+    player_id = "Echo Dot 1"
+    snapshot = {
+        "streamUrl": flow,
+        "queueItemId": "item-A",
+        "durationMs": 395000,
+        "elapsedMs": 22000,
+        "timestamp": 0,
+    }
+    clock = {"now": 0.0}
+    monkeypatch.setattr(lambda_function.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(data.time, "time", lambda: clock["now"])
+    shared_store.set_ma(snapshot)
+    data.select_stream(snapshot)
+    report = lambda_function._record_screen_report
+
+    clock["now"] = 30.0
+    report(player_id, {"maReport": "100000|false|0|30000"}, flow)
+    clock["now"] = 40.0
+    report(player_id, {"maReport": "110000|true|0|40000"}, flow)
+    # A same-item push with only durationMs must not erase the retained anchor.
+    clock["now"] = 60.0
+    partial = {"streamUrl": flow, "queueItemId": "item-A", "durationMs": 395000}
+    shared_store.set_ma(partial)
+    data.select_stream(shared_store.get_ma())
+    report(player_id, {"maReport": "130000|false|0|60000"}, flow)
+    assert shared_store.get_report(player_id)["trackOffsetMs"] == 72_000
+    assert util._paused_offset_ms(player_id) == 72_000
+    # An explicit elapsedMs=0 is a valid sample and supersedes the old anchor.
+    zero = {**partial, "elapsedMs": 0}
+    shared_store.set_ma(zero)
+    data.select_stream(shared_store.get_ma())
+    report(player_id, {"maReport": "130000|false|0|60000"}, flow)
+    assert shared_store.get_report(player_id)["trackOffsetMs"] == 0
 
 
 def test_component_side_acceptance_holds_paused_position():

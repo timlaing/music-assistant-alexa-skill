@@ -130,6 +130,7 @@ def _metadata(payload):
         # the APL screen advances elapsed time locally between updates.
         "durationMs": duration,
         "elapsedMs": elapsed,
+        "hasElapsedSample": elapsed_sample is not None,
         # Only a real position sample may be aged; a missing elapsedMs must not
         # turn the render delay into a fabricated playback position.
         "timingAgeMs": _timing_age_ms(payload) if elapsed_sample is not None else 0,

@@ -767,9 +767,14 @@ def _playing_tracking(previous, info, queue_item_id, same_track, sample_key, now
 
 def _report_tracking(player_id, activity, info, stream_url, offset_ms):
     """Track-relative anchor and pause/resume timing for a screen report."""
-    sample_key = [info.get("timingStamp"), info.get("timestamp")]
-    empty = _tracking(None, None, None, None, sample_key)
     previous = shared_store.get_report(player_id) or {}
+    # A partial push without a valid elapsedMs must not invalidate the retained
+    # anchor; carry the previous sample key forward until a real position arrives.
+    current_key = [info.get("timingStamp"), info.get("timestamp")]
+    sample_key = (
+        current_key if info.get("hasElapsedSample") else previous.get("sampleKey")
+    )
+    empty = _tracking(None, None, None, None, sample_key)
     same_stream = util._playback_identity(previous.get("streamUrl")) == (
         util._playback_identity(stream_url)
     )
@@ -794,6 +799,7 @@ def _report_tracking(player_id, activity, info, stream_url, offset_ms):
         return empty
     if (
         same_track
+        and previous.get("sampleKey") == sample_key
         and previous.get("trackOffsetMs") is not None
         and previous.get("offsetMs") == int(offset_ms)
     ):
@@ -819,7 +825,7 @@ def _report_tracking(player_id, activity, info, stream_url, offset_ms):
             None,
             sample_key,
         )
-    if "/flow/" in urlsplit(stream_url).path.lower():
+    if info.get("hasElapsedSample") and "/flow/" in urlsplit(stream_url).path.lower():
         return _tracking(
             int(min(info["elapsedMs"] + info["timingAgeMs"], duration)),
             queue_item_id,
