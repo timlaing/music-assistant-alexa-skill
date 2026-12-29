@@ -220,16 +220,15 @@ def _labeled_episode(query, label):
 
 def _trailing_spoken_episode(query):
     # Leave standalone number-word titles and titles like "Die drei" intact.
-    run = re.search(r"[a-zäöüß]+(?:[\s-][a-zäöüß]+){0,9}\s*$", query, re.I)
-    if run:
-        for word in _GERMAN_WORD.finditer(run.group()):
-            start = run.start() + word.start()
-            prefix = query[:start].rstrip()
-            if not prefix or prefix.casefold() in {"der", "die", "das", "ein", "eine"}:
-                continue
-            value = german_cardinal(query[start:])
-            if value is not None:
-                return f"{prefix} {value}"
+    # Inspect at most 10 trailing word tokens without a backtracking regex.
+    for word in list(_GERMAN_WORD.finditer(query))[-10:]:
+        start = word.start()
+        prefix = query[:start].rstrip()
+        if not prefix or prefix.casefold() in {"der", "die", "das", "ein", "eine"}:
+            continue
+        value = german_cardinal(query[start:])
+        if value is not None:
+            return f"{prefix} {value}"
     return query
 
 
