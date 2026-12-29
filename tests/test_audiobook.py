@@ -139,6 +139,10 @@ def test_episode_aware_exact_and_series_matching(query, names, expected):
             "die schule der magischen tiere folge 1",
         ),
         ("Bibi und Tina Folge zweiundzwanzig: Titel", "Bibi und Tina Folge 22: Titel"),
+        (
+            "Bibi und Tina Folge einhundert: Drei Freunde",
+            "Bibi und Tina Folge 100: Drei Freunde",
+        ),
         ("Bibi und Tina Folge hundert und drei", "Bibi und Tina Folge 103"),
         ("Bibi und Tina Folge 113", "Bibi und Tina Folge 113"),
         ("Der rätselhafte Fund", "Der rätselhafte Fund"),

@@ -201,20 +201,25 @@ def german_cardinal(value):
 
 def _labeled_episode(query, label):
     # Keep any subtitle after the longest valid number-word prefix intact.
-    # Tokenising handles repeated spaces and spaced hyphens without backtracking.
+    # Tokenising handles repeated spaces and spaced hyphens without backtracking,
+    # and stops at subtitle punctuation such as a colon.
     tail = query[label.end() :]
     words = list(_GERMAN_WORD.finditer(tail))[:10]
-    for word in reversed(words):
-        value = german_cardinal(tail[: word.end()])
+    for index in range(len(words), 0, -1):
+        end = words[index - 1].end()
+        prefix = tail[:end]
+        if re.search(r"[^a-zäöüß\s-]", prefix, re.I):
+            continue
+        value = german_cardinal(prefix)
         if value is not None:
             # Alexa sometimes inserts a second article before a series.
-            prefix = re.sub(
+            series = re.sub(
                 r"^(?:der|die|das)\s+(?=(?:der|die|das)\b)",
                 "",
                 query[: label.end()],
                 flags=re.I,
             )
-            return f"{prefix} {value}{tail[word.end() :]}"
+            return f"{series} {value}{tail[end:]}"
     return query
 
 
