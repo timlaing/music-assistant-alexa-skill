@@ -408,3 +408,17 @@ def test_normalize_artwork_url_encoded_mount_prefix():
     assert normalize_artwork_url("/my music/imageproxy/art.jpg", base) == expected
     # Already-published absolute artwork on the encoded prefix stays unchanged.
     assert normalize_artwork_url(expected, base) == expected
+
+
+def test_normalize_artwork_url_without_stream_hostname():
+    # An absent stream URL must not break MA artwork rewriting when known
+    # hosts are configured via MA_API_URL or MA_ARTWORK_ORIGIN.
+    artwork = "http://ma.local:8097/imageproxy/art.jpg"
+    expected = "https://streams.example.com/music/imageproxy/art.jpg"
+    for stream_url in ("", "/relative/stream", "data:audio/mp3;base64,AAAA"):
+        assert (
+            normalize_artwork_url(
+                artwork, BASE, ma_api_url=API_URL, stream_url=stream_url
+            )
+            == expected
+        )

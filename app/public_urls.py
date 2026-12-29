@@ -115,7 +115,9 @@ def _is_ma_stream_url(url, base="", known_hosts=()):
             prefix = _encoded_path(target.path.rstrip("/"))
             if prefix and path.startswith(prefix + "/"):
                 path = path[len(prefix) :]
-        elif known_hosts and source.hostname.lower() not in known_hosts:
+        elif not source.hostname or (
+            known_hosts and source.hostname.lower() not in known_hosts
+        ):
             return False
     except ValueError:
         return False
