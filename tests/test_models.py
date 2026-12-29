@@ -149,3 +149,20 @@ def test_built_in_utterances_are_unique_per_model():
                     f"{locale}: {utterance!r} in {seen[utterance]} and {intent['intent']}"
                 )
                 seen[utterance] = intent["intent"]
+
+
+def test_english_locales_share_the_full_voice_search_intent_set():
+    # Issues #96 / #182: en-GB (and other en-* locales) must not regress to
+    # the legacy PlayAudio-only intent set while en-US keeps voice search.
+    us_intents = {intent["name"] for intent in _model("en-US")["intents"]}
+    assert {
+        "PlaySongIntent",
+        "PlayAlbumIntent",
+        "PlayArtistIntent",
+        "PlayPlaylistIntent",
+        "AMAZON.NextIntent",
+        "AMAZON.PreviousIntent",
+    } <= us_intents
+    for locale in sorted(path.stem for path in MODELS.glob("en-*.json")):
+        intents = {intent["name"] for intent in _model(locale)["intents"]}
+        assert intents >= us_intents, locale
