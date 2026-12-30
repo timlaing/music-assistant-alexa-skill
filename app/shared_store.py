@@ -16,7 +16,8 @@ _player_snapshots = {}
 _resume_handoffs = {}
 _device_players = {}
 
-_EXT_RE = re.compile(r"\.(?:flac|mp3|aac|m4a|wav|ogg|opus)$", re.IGNORECASE)
+_STREAM_EXTENSIONS = ("mp3", "flac", "wav", "aac", "pcm", "ogg")
+_EXT_RE = re.compile(r"\.(?:{})$".format("|".join(_STREAM_EXTENSIONS)), re.IGNORECASE)
 
 
 def extract_player_key(stream_url):
@@ -298,7 +299,7 @@ def player_from_stream(url):
     if not queue_stream and not source_stream:
         return None
     filename, separator, extension = parts[-1].rpartition(".")
-    if not separator or extension not in ("mp3", "flac", "wav", "aac", "pcm", "ogg"):
+    if not separator or extension.lower() not in _STREAM_EXTENSIONS:
         return None
     return unquote(filename) or None
 

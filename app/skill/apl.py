@@ -127,7 +127,7 @@ def _get_metadata(device_id=None):
     consistent even when the snapshot was supplied without going through
     ``data._metadata()`` (upstream PR #98).
     """
-    if device_id and data._request_info.get() is None:
+    if device_id and not data.has_pinned_stream():
         data.begin_request(device_id)
     metadata = dict(data.get_info())
     for key in ("audioSources", "coverImageSource", "backgroundImageSource"):

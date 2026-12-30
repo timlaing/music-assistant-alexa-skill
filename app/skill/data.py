@@ -164,6 +164,11 @@ def get_player_key():
     return _request_player_key.get()
 
 
+def has_pinned_stream():
+    """True when this request already has a pinned stream snapshot."""
+    return _request_info.get() is not None
+
+
 def _resolve_payload(device_id=None, prefer_latest=False):
     """Return (payload, player_key) for this Echo's own playback slot (issues #33, #189)."""
     player = None

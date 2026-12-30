@@ -34,6 +34,16 @@ def test_extract_player_key():
         == "Living Room Echo"
     )
     assert (
+        shared_store.extract_player_key(
+            "http://ma.local:8097/flow/s/q/i/Kitchen%20Echo.PCM"
+        )
+        == "Kitchen Echo"
+    )
+    assert (
+        shared_store.extract_player_key("http://ma.local:8097/flow/s/q/i/Echo.m4a")
+        is None
+    )
+    assert (
         shared_store.extract_player_key("http://ma.local:8097/stream/new-shape") is None
     )
     assert shared_store.extract_player_key("") is None
@@ -186,6 +196,13 @@ def test_explicit_player_id_binds_to_snapshot_key(client):
     result = data.get_latest(device_id="echo-dot", track_changes=True)
     assert result["changed"] is False
     assert result["info"]["primaryText"] == "Kitchen Track"
+
+
+def test_has_pinned_stream_tracks_request_snapshot():
+    assert data.has_pinned_stream() is False
+    shared_store.set_ma({"streamUrl": KITCHEN, "title": "Track One"})
+    data.begin_request()
+    assert data.has_pinned_stream() is True
 
 
 def test_audio_data_without_device_keeps_request_pin(client):
