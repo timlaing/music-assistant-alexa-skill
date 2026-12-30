@@ -106,17 +106,18 @@ def _timing_age_ms(payload):
     return int(age)
 
 
+def stream_url_for_echo(url):
+    """Convert MA's FLAC stream URL suffix to the MP3 variant Echo requests."""
+    return re.sub(r"(?i)\.flac(?=$|\?)", ".mp3", url or "")
+
+
 def _metadata(payload):
     payload = payload or {}
     secondary = " - ".join(
         str(value) for value in (payload.get("artist"), payload.get("album")) if value
     )
     image = quote_url(payload.get("imageUrl") or "")
-    url = re.sub(
-        r"(?i)\.flac(?=$|\?)",
-        ".mp3",
-        rewrite_stream_url(payload.get("streamUrl") or ""),
-    )
+    url = stream_url_for_echo(rewrite_stream_url(payload.get("streamUrl") or ""))
     # AlexaSlider and MA's timing pushes both work in milliseconds.
     duration = _milliseconds(payload.get("durationMs"))
     elapsed_sample = _elapsed_ms(payload.get("elapsedMs"))

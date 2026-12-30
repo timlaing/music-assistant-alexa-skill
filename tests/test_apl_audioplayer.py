@@ -371,3 +371,44 @@ def test_resume_anchor_discards_paused_duration(monkeypatch):
     frozen = progress_anchor + (paused_at - anchor_time)
     shifted = anchor_time + (utc_time - paused_at)
     assert progress_anchor + (utc_time - shifted) == frozen == 35000
+
+
+def test_live_page_stream_update_normalizes_flac_for_audioplayer(
+    mapped_echo, client, monkeypatch
+):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    shared_store.mark_page_live("Echo Dot 1")
+    flac = (
+        "https://streams.example.com/music/flow/session/queue/item/"
+        "Echo%20Dot%201.flac?token=1"
+    )
+    mp3 = flac.replace(".flac", ".mp3")
+    pushed = client.post(
+        "/ma/push-url",
+        json={
+            "streamUrl": flac,
+            "playerId": "Echo Dot 1",
+            "title": "Song",
+            "canSkipSpeech": True,
+        },
+        headers=AUTH,
+    )
+    assert pushed.json["pageLive"] is True
+
+    response = invoke(_apl_event())
+    assert _directive_types(response)[:2] == [
+        "Alexa.Presentation.APL.RenderDocument",
+        "AudioPlayer.Play",
+    ]
+    document_url = response["directives"][0]["document"]["mainTemplate"]["items"][0][
+        "audioSources"
+    ]
+    stream = response["directives"][1]["audioItem"]["stream"]
+    assert document_url == mp3
+    assert stream["url"] == mp3
+    assert stream["token"] == mp3
+
+    # PlaybackStopped records the offset under the Play directive's token, so
+    # resume lookups using APL's normalized audioSources match.
+    invoke(event("AudioPlayer.PlaybackStopped", token=mp3, offset=30_000))
+    assert util.get_resume_offset("echo-1", mp3) == 30_000

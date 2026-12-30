@@ -333,6 +333,36 @@ def _add_play_directive(response_builder, url, offset):
     )
 
 
+def add_apl_commands(response_builder, commands, token="playbackToken"):
+    """Append commands to the pending ExecuteCommands directive, or create one."""
+    if not commands or not apl_enabled():
+        return
+    directives = response_builder.response.directives
+    if (
+        directives
+        and isinstance(directives[-1], ExecuteCommandsDirective)
+        and directives[-1].token == token
+    ):
+        directives[-1].commands.extend(commands)
+    else:
+        response_builder.add_directive(
+            ExecuteCommandsDirective(commands=list(commands), token=token)
+        )
+
+
+def apl_set_paused(response_builder, paused):
+    """Freeze or resume the screen's progress clock and transport icon."""
+    if not apl_enabled():
+        return
+    paused = bool(paused)
+    commands = _apl_paused_commands(paused)
+    commands.extend(
+        _apl_set("checked", not paused, component_id=button_id)
+        for button_id in _APL_TRANSPORT_BUTTONS
+    )
+    add_apl_commands(response_builder, commands)
+
+
 def play(
     url,
     offset,
@@ -342,6 +372,9 @@ def play(
     validate=True,
     device_id=None,
 ):
+    # Use the same FLAC->MP3 normalization as metadata so AudioPlayer's
+    # url/token matches APL's audioSources and resume offsets.
+    url = data.stream_url_for_echo(url)
     url, error = _validated_stream_url(url, response_builder, validate=validate)
     if error is not None:
         return error
