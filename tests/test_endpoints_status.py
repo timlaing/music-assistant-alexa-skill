@@ -686,3 +686,39 @@ def test_compute_metadata_html_swallows_hostname_errors(client, monkeypatch):
     with app.test_request_context("/status"):
         html = status._compute_metadata_html()
     assert '<pre class="ma-code"' in html
+
+
+@pytest.mark.parametrize(
+    "exc,expected_error",
+    [
+        (
+            status.requests.exceptions.ConnectionError("internal socket detail"),
+            "connection_error",
+        ),
+        (RuntimeError("internal secret detail"), "unknown"),
+    ],
+)
+def test_check_host_routes_do_not_leak_exception_details(
+    client, monkeypatch, exc, expected_error
+):
+    def boom(*args, **kwargs):
+        raise exc
+
+    monkeypatch.setattr(status.requests, "get", boom)
+    monkeypatch.setattr(status, "_get_public_base", lambda: "https://ma.example.com")
+
+    start = client.post("/status/check-host/start", headers=AUTH)
+    assert start.status_code == 200
+    for result in start.get_json()["results"]:
+        assert result["error"] == expected_error
+        assert "internal" not in result["detail"]
+        assert "socket detail" not in result["detail"]
+        assert "secret detail" not in result["detail"]
+
+    polled = client.get("/status/check-host/result/abc123", headers=AUTH)
+    assert polled.status_code == 200
+    raw = polled.get_json()["raw"]
+    assert raw["error"] == expected_error
+    assert "internal" not in raw["detail"]
+    assert "socket detail" not in raw["detail"]
+    assert "secret detail" not in raw["detail"]

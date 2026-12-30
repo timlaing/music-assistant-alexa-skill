@@ -2,7 +2,7 @@ import hashlib
 import os
 import secrets
 
-from app_settings import saved_secret
+from app_settings import get_setting, saved_secret
 
 # Per-process salt. An unreadable secret file must never fall back to the
 # path itself, because that path would then be compared as the credential.
@@ -19,6 +19,25 @@ def _unreadable_secret(name):
     every comparison against it fails until the file is readable again.
     """
     return hashlib.sha256(_UNREADABLE_SALT + name.encode()).hexdigest()
+
+
+def get_env_value(name: str):
+    """Return a non-secret setting from the store, env var, or file path.
+
+    Public identifiers such as LWA_CLIENT_ID are sent to Amazon in OAuth URLs
+    and are not credentials; reading them here keeps them distinct from
+    password-classified secrets while still supporting Docker secret files.
+    """
+    val = get_setting(name)
+    if not val:
+        return None
+    try:
+        if os.path.isfile(val):
+            with open(val, "r") as fh:
+                return fh.read().strip() or None
+    except OSError:
+        return None
+    return val
 
 
 def get_env_secret(name: str):

@@ -33,7 +33,9 @@ RUN apt-get update && \
 WORKDIR /app
 
 # Copy the hash-locked requirements first, then install them with
-# --require-hashes so every wheel is integrity-checked (docker:S8544)
+# --require-hashes so every wheel is integrity-checked (docker:S8544).
+# --no-deps is required because the lock intentionally excludes upstream
+# orjson: meteorjson[orjson] redirects orjson imports to the patched fork.
 COPY app/requirements.lock.txt /app/requirements.lock.txt
 
 # Install ASK CLI (v2) globally so the container can run `ask configure`.
@@ -50,7 +52,7 @@ RUN npm install -g --ignore-scripts ask-cli@2.30.7 && \
     python3.14 -m venv venv && \
     . venv/bin/activate && \
     pip install --upgrade --only-binary :all: pip==26.2.1 && \
-    pip install --require-hashes --only-binary :all: -r requirements.lock.txt && \
+    pip install --require-hashes --no-deps --only-binary :all: -r requirements.lock.txt && \
     pip install --only-binary :all: debugpy==1.8.22 && \
     /app/venv/bin/python - <<'PY1' && \
     /app/venv/bin/python - <<'PY2'

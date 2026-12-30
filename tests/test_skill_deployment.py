@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 import shutil
 import time
 from urllib.parse import parse_qs, urlparse
@@ -1990,3 +1991,36 @@ def test_verified_deployment_saves_skill_restriction(deployment):
     deploy(manager)
     path = private_access.access_path(manager.path)
     assert json.loads(path.read_text()) == {"skill_id": SKILL}
+
+
+def test_oauth_tokens_stored_with_slow_kdf(deployment):
+    import hashlib
+
+    from skill_deployment import token_digest
+
+    manager, _ = deployment
+    url = manager.authorize("browser-nonce")
+    state = parse_qs(urlparse(url).query)["state"][0]
+    pending = manager.state["oauth"]
+    assert pending["state"] != state
+    assert pending["state"] != hashlib.sha256(state.encode()).hexdigest()
+    assert pending["state"] == token_digest(state)
+    assert pending["browser"] == token_digest("browser-nonce")
+    assert pending["browser"] != hashlib.sha256(b"browser-nonce").hexdigest()
+
+
+def test_public_client_id_read_without_secret_classification(monkeypatch, tmp_path):
+    from env_secrets import get_env_value
+
+    monkeypatch.setattr(
+        "env_secrets.get_setting", lambda name: os.environ.get(name, "")
+    )
+    monkeypatch.delenv("LWA_CLIENT_ID", raising=False)
+    assert get_env_value("LWA_CLIENT_ID") is None
+    monkeypatch.setenv("LWA_CLIENT_ID", "env-client-id")
+    assert get_env_value("LWA_CLIENT_ID") == "env-client-id"
+    secret_file = tmp_path / "client-id"
+    secret_file.write_text("file-client-id\n")
+    monkeypatch.setenv("LWA_CLIENT_ID", str(secret_file))
+    assert get_env_value("LWA_CLIENT_ID") == "file-client-id"
+    assert config_key()  # SHA-256 fingerprint of public config still works

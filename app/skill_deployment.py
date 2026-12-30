@@ -6,6 +6,7 @@ Jobs run in the app's single worker; private state survives worker replacement.
 
 import copy
 import hashlib
+from functools import lru_cache
 import io
 import json
 import os
@@ -26,7 +27,7 @@ from app_settings import (
     store,
     validate_certificate,
 )
-from env_secrets import get_env_secret
+from env_secrets import get_env_secret, get_env_value
 from flask import (
     Blueprint,
     Response,
@@ -81,7 +82,28 @@ class DeploymentError(Exception):
 
 
 def digest(value):
+    """SHA-256 fingerprint of non-sensitive package contents."""
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+# Per-process random salt for PBKDF2 digests of OAuth state and browser
+# nonces stored in deployment state/backups. A restart invalidates any
+# in-flight sign-in (10-minute TTL), which is safe and avoids storing a
+# reusable salt alongside the hashes.
+_TOKEN_KDF_SALT = secrets.token_bytes(32)
+_TOKEN_KDF_ITERATIONS = 100_000
+
+
+@lru_cache(maxsize=64)
+def _kdf_digest(value: str) -> str:
+    return hashlib.pbkdf2_hmac(
+        "sha256", value.encode(), _TOKEN_KDF_SALT, _TOKEN_KDF_ITERATIONS
+    ).hex()
+
+
+def token_digest(value: str) -> str:
+    """Computationally expensive digest for sensitive OAuth tokens and cookies."""
+    return _kdf_digest(value or "")
 
 
 def https_url(value, label):
@@ -135,7 +157,7 @@ def settings():
 
 def _public_oauth_config():
     """Return only public OAuth settings, never the LWA client secret."""
-    client = get_env_secret("LWA_CLIENT_ID") or ""
+    client = get_env_value("LWA_CLIENT_ID") or ""
     callback = https_url(
         callback_url(get_setting("SKILL_HOSTNAME"))
         or os.environ.get("LWA_REDIRECT_URI", "").strip(),
@@ -709,8 +731,8 @@ class DeploymentManager:
             client, _, callback, _, _ = oauth
             state = secrets.token_urlsafe(32)
             self.state["oauth"] = {
-                "state": digest(state),
-                "browser": digest(browser_nonce),
+                "state": token_digest(state),
+                "browser": token_digest(browser_nonce),
                 "expires": time.time() + 600,
                 # Hashed fingerprint matching config_key() for upgrade compatibility
                 # and secret safety in backups.
@@ -865,7 +887,9 @@ class DeploymentManager:
             if (
                 pending.get("expires", 0) < time.time()
                 or not code
-                or not secrets.compare_digest(pending.get("state", ""), digest(state))
+                or not secrets.compare_digest(
+                    pending.get("state", ""), token_digest(state)
+                )
                 or pending.get("client_key") != config_key()
             ):
                 raise DeploymentError(
@@ -882,7 +906,7 @@ class DeploymentManager:
                 pending.get("expires", 0) < time.time()
                 or not pending.get("code")
                 or not secrets.compare_digest(
-                    pending.get("browser", ""), digest(browser_nonce)
+                    pending.get("browser", ""), token_digest(browser_nonce)
                 )
                 or pending.get("client_key") != config_key()
                 or self.state.get("phase") in BUSY
@@ -1693,7 +1717,7 @@ def _setup_status():
         oauth_ready=bool(manager().state.get("oauth", {}).get("code"))
         and secrets.compare_digest(
             manager().state.get("oauth", {}).get("browser", ""),
-            digest(request.cookies.get("setup_oauth", "")),
+            token_digest(request.cookies.get("setup_oauth", "") or ""),
         ),
         csrf=request.cookies.get("setup_csrf") or secrets.token_urlsafe(32),
     )
