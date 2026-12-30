@@ -29,21 +29,12 @@ def apl_enabled():
     return get_setting("ENABLE_APL", "false").lower() in ("true", "1", "yes")
 
 
-# APL expressions for ExecuteCommands directives. Commands sent from the skill
-# evaluate `value`/`when` in the document context, so local bindings on the
-# inflated root component must be read through `event.target.bind`.
-_APL_PAUSED = "${event.target.bind.paused}"
-_APL_NOT_PAUSED = "${!event.target.bind.paused}"
-_APL_PROGRESS_MS = "${event.target.bind.progressMs}"
-_APL_UTC_TIME = "${utcTime}"
-_APL_STAGE_GUARD = (
-    "${!event.target.bind.paused || "
-    "event.target.bind.incomingQueueItemId != event.target.bind.acceptedQueueItemId}"
-)
-_APL_REANCHOR_WHEN = (
-    "${event.target.bind.timingStamp != event.target.bind.lastTimingStamp}"
-)
+# APL expressions for ExecuteCommands directives. Command `when` clauses are
+# evaluated during inflation in the document context (without `event.target`),
+# so conditional logic belongs in `value`, where `event.target.bind` resolves
+# the target component's local bindings.
 _APL_ROOT = "AudioPlayerRoot"
+_APL_FRESH_STAMP = "event.target.bind.timingStamp != event.target.bind.lastTimingStamp"
 _APL_TRANSPORT_BUTTONS = (
     "playPauseToggleButtonId",
     "livePlayPauseToggleButtonId",
@@ -64,16 +55,23 @@ def _apl_set(prop, value, when=None, component_id=_APL_ROOT):
 
 
 def _apl_paused_commands(paused):
-    """Freeze or resume the local progress clock on a pause-state transition."""
-    paused = bool(paused)
+    """Freeze or resume the local progress clock without `when` guards."""
     if paused:
         return [
-            _apl_set("progressAnchor", _APL_PROGRESS_MS, when=_APL_NOT_PAUSED),
+            _apl_set(
+                "pausedAt",
+                "${event.target.bind.paused ? event.target.bind.pausedAt : utcTime}",
+            ),
             _apl_set("paused", True),
         ]
+    # Shifting anchorTime to pausedAt discards the time spent paused without
+    # reading progressMs (which is only available in component scope).
     return [
-        _apl_set("progressAnchor", _APL_PROGRESS_MS, when=_APL_PAUSED),
-        _apl_set("anchorTime", _APL_UTC_TIME, when=_APL_PAUSED),
+        _apl_set(
+            "anchorTime",
+            "${event.target.bind.paused ? event.target.bind.pausedAt "
+            ": event.target.bind.anchorTime}",
+        ),
         _apl_set("paused", False),
     ]
 
@@ -593,30 +591,31 @@ def _apl_timing_commands(info, player_id=None):
     ]
     if paused is not None:
         commands.extend(_apl_paused_commands(paused))
+    # APL evaluates command `when` during inflation in the document context,
+    # before `event.target` exists. Conditional re-anchoring therefore lives in
+    # `value` expressions, which are evaluated against the target component.
     commands.extend(
         [
-            _apl_set(
-                "elapsedMs",
-                "${event.target.bind.incomingElapsedMs}",
-                when=_APL_STAGE_GUARD,
-            ),
-            _apl_set(
-                "timingStamp",
-                "${event.target.bind.incomingTimingStamp}",
-                when=_APL_STAGE_GUARD,
-            ),
+            _apl_set("elapsedMs", "${event.target.bind.incomingElapsedMs}"),
+            _apl_set("timingStamp", "${event.target.bind.incomingTimingStamp}"),
             _apl_set("acceptedQueueItemId", "${event.target.bind.incomingQueueItemId}"),
             _apl_set(
                 "progressAnchor",
-                "${event.target.bind.timingAnchor}",
-                when=_APL_REANCHOR_WHEN,
+                "${"
+                + _APL_FRESH_STAMP
+                + " ? event.target.bind.timingAnchor : event.target.bind.progressAnchor}",
             ),
-            _apl_set("anchorTime", _APL_UTC_TIME, when=_APL_REANCHOR_WHEN),
             _apl_set(
-                "lastTimingStamp",
-                "${event.target.bind.timingStamp}",
-                when=_APL_REANCHOR_WHEN,
+                "anchorTime",
+                "${" + _APL_FRESH_STAMP + " ? utcTime : event.target.bind.anchorTime}",
             ),
+            _apl_set(
+                "pausedAt",
+                "${event.target.bind.paused && "
+                + _APL_FRESH_STAMP
+                + " ? utcTime : event.target.bind.pausedAt}",
+            ),
+            _apl_set("lastTimingStamp", "${event.target.bind.timingStamp}"),
         ]
     )
     return commands

@@ -213,9 +213,14 @@
               "value": "${timingStamp}"
             },
             {
+              "name": "pausedAt",
+              "type": "number",
+              "value": "${utcTime}"
+            },
+            {
               "name": "progressMs",
               "type": "number",
-              "value": "${paused ? progressAnchor : Math.max(0, progressAnchor + (utcTime - anchorTime))}"
+              "value": "${Math.max(0, progressAnchor + ((paused ? pausedAt : utcTime) - anchorTime))}"
             },
             {
               "name": "totalMs",

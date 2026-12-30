@@ -10,11 +10,7 @@ from skill import apl, data, util
 from test_live_page_contract import STREAM, _apl_event
 from test_playback import AUTH, invoke
 
-STAGE_GUARD = (
-    "${!event.target.bind.paused || "
-    "event.target.bind.incomingQueueItemId != event.target.bind.acceptedQueueItemId}"
-)
-REANCHOR_WHEN = "${event.target.bind.timingStamp != event.target.bind.lastTimingStamp}"
+FRESH_STAMP = "event.target.bind.timingStamp != event.target.bind.lastTimingStamp"
 
 
 def _directive(response_builder):
@@ -149,7 +145,7 @@ def test_add_apl_drives_slider_from_track_timing():
         "${Math.min(durationMs > 0 ? durationMs : elapsedMs + (paused ? 0 : timingAgeMs), elapsedMs + (paused ? 0 : timingAgeMs))}"
     )
     assert binds["progressMs"] == (
-        "${paused ? progressAnchor : Math.max(0, progressAnchor + (utcTime - anchorTime))}"
+        "${Math.max(0, progressAnchor + ((paused ? pausedAt : utcTime) - anchorTime))}"
     )
     assert binds["totalMs"] == "${durationMs > 0 ? durationMs : 0}"
     assert binds["progressAnchor"] == "${timingAnchor}"
@@ -215,14 +211,13 @@ def test_update_apl_metadata_refreshes_timing_without_resetting_progress(monkeyp
         == shared_store.get_ma()["version"]
     )
     assert _property(commands, None, "sliderType") == "determinate"
-    reanchor = [c for c in commands if c.get("when") == REANCHOR_WHEN]
-    assert {c["property"] for c in reanchor} == {
-        "progressAnchor",
-        "anchorTime",
-        "lastTimingStamp",
-    }
-    assert next(c["value"] for c in reanchor if c["property"] == "progressAnchor") == (
-        "${event.target.bind.timingAnchor}"
+    assert not [c for c in commands if "when" in c]
+    assert _property(commands, None, "progressAnchor") == (
+        "${" + FRESH_STAMP + " ? event.target.bind.timingAnchor "
+        ": event.target.bind.progressAnchor}"
+    )
+    assert _property(commands, None, "anchorTime") == (
+        "${" + FRESH_STAMP + " ? utcTime : event.target.bind.anchorTime}"
     )
 
 
@@ -589,7 +584,7 @@ def test_paused_document_holds_position_across_refreshes():
     binds = _bind(document)
     assert "(paused ? 0 : timingAgeMs)" in binds["timingAnchor"]
     assert binds["progressMs"] == (
-        "${paused ? progressAnchor : Math.max(0, progressAnchor + (utcTime - anchorTime))}"
+        "${Math.max(0, progressAnchor + ((paused ? pausedAt : utcTime) - anchorTime))}"
     )
     assert not _has_video_or_control_media(document)
 
@@ -640,12 +635,13 @@ def test_refresh_does_not_overwrite_paused_elapsed(monkeypatch):
     builder = ResponseFactory()
     util.update_apl_metadata(builder)
     commands = _commands(builder)
-    staged = [c for c in commands if c.get("when") == STAGE_GUARD]
-    assert {c["property"] for c in staged} == {"elapsedMs", "timingStamp"}
-    assert {c["value"] for c in staged} == {
-        "${event.target.bind.incomingElapsedMs}",
-        "${event.target.bind.incomingTimingStamp}",
-    }
+    assert not [c for c in commands if "when" in c]
+    assert _property(commands, None, "elapsedMs") == (
+        "${event.target.bind.incomingElapsedMs}"
+    )
+    assert _property(commands, None, "timingStamp") == (
+        "${event.target.bind.incomingTimingStamp}"
+    )
     document = apl._load_apl_template()
     binds = _bind(document)
     assert binds["acceptedQueueItemId"] == "${queueItemId}"
@@ -858,19 +854,19 @@ def test_partial_timing_push_preserves_retained_pause_anchor(monkeypatch):
 
 
 def test_component_side_acceptance_holds_paused_position():
-    """A paused 110000 ms position is not replaced by a 22000 ms refresh."""
+    """Refresh conditions live in `value`, never in inflation-time `when`."""
     document = apl._load_apl_template()
-    accept = {
-        c["property"]: c["value"]
-        for c in util._apl_timing_commands({"durationMs": 0, "elapsedMs": 0})
-        if c.get("when") == STAGE_GUARD
-    }
-    assert accept == {
-        "elapsedMs": "${event.target.bind.incomingElapsedMs}",
-        "timingStamp": "${event.target.bind.incomingTimingStamp}",
-    }
-    # With paused=true and same queue item, the guard is false and the paused
-    # render's elapsedMs/timingStamp binds remain untouched.
-    assert _bind(document)["timingAnchor"].startswith(
-        "${Math.min(durationMs > 0 ? durationMs : elapsedMs + (paused ? 0 : timingAgeMs)"
+    commands = util._apl_timing_commands({"durationMs": 0, "elapsedMs": 0})
+    assert not [c for c in commands if "when" in c]
+    assert _property(commands, None, "elapsedMs") == (
+        "${event.target.bind.incomingElapsedMs}"
+    )
+    assert _property(commands, None, "progressAnchor") == (
+        "${" + FRESH_STAMP + " ? event.target.bind.timingAnchor "
+        ": event.target.bind.progressAnchor}"
+    )
+    binds = _bind(document)
+    assert binds["pausedAt"] == "${utcTime}"
+    assert binds["progressMs"] == (
+        "${Math.max(0, progressAnchor + ((paused ? pausedAt : utcTime) - anchorTime))}"
     )

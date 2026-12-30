@@ -232,8 +232,8 @@ def test_progress_refresh_uses_echo_playback_state(
     assert _property(commands, "durationMs") == 210000
     assert _property(commands, "paused") is paused
     if paused:
-        assert (
-            _property(commands, "progressAnchor") == "${event.target.bind.progressMs}"
+        assert _property(commands, "pausedAt") == (
+            "${event.target.bind.paused ? event.target.bind.pausedAt : utcTime}"
         )
 
 
@@ -299,12 +299,14 @@ def test_refresh_commands_target_inflated_root_in_component_scope(monkeypatch):
         for command in getattr(directive, "commands", [])
     ]
     assert commands
+    # `when` is evaluated at inflation time in the document context, before
+    # `event.target` exists; only `value` can branch on target component state.
+    assert not [command for command in commands if "when" in command]
     for command in commands:
         if command.get("componentId") == "AudioPlayerRoot":
-            for field in ("when", "value"):
-                expr = command.get(field)
-                if isinstance(expr, str) and expr.startswith("${"):
-                    assert "event.target.bind." in expr or expr == "${utcTime}"
+            expr = command.get("value")
+            if isinstance(expr, str) and expr.startswith("${"):
+                assert "event.target.bind." in expr or "utcTime" in expr
 
 
 def test_transport_pause_and_play_swallow_ma_echoed_intents(
