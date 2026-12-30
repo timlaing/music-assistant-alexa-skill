@@ -372,7 +372,7 @@ def _record_incoming_intent(response):
                 "ts": getattr(g, "_incoming_alexa_ts", None),
             }
             logs.append(entry)
-            maxlen = app.config.get("INTENT_LOGS_MAXLEN", 500)
+            maxlen = app.config.get("INTENT_LOGS_MAXLEN", 100)
             if len(logs) > maxlen:
                 del logs[0 : len(logs) - maxlen]
         except Exception:
@@ -383,7 +383,7 @@ def _record_incoming_intent(response):
 # Deployment jobs share this single-worker application with playback requests.
 register_setup(app)
 app.config["INTENT_LOGS"] = []
-app.config["INTENT_LOGS_MAXLEN"] = 500
+app.config["INTENT_LOGS_MAXLEN"] = 100
 
 for blueprint in (status_bp, invocations_bp, simulator_bp, devices_bp):
     app.register_blueprint(blueprint)

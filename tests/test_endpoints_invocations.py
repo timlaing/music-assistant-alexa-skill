@@ -65,6 +65,90 @@ def test_invocations_page_handles_missing_fields(client, logs):
     assert "not-json" in body
 
 
+def _add_numbered_logs(logs, count):
+    for i in range(1, count + 1):
+        logs.append(
+            {
+                "incoming": {
+                    "request": {"type": "IntentRequest", "intent": {"name": f"Req{i}"}}
+                },
+                "response": "{}",
+                "response_status": 200,
+                "ts": 1700000000 + i,
+            }
+        )
+
+
+def _page_rows(body):
+    return body.split("<tbody>", 1)[1].split("</tbody>", 1)[0].count("<tr>")
+
+
+def test_invocations_page_paginates_default_20_per_page(client, logs):
+    _add_numbered_logs(logs, 25)
+    body = client.get("/invocations", headers=AUTH).get_data(as_text=True)
+    assert _page_rows(body) == 20
+    assert "Invocation 25" in body
+    assert "Invocation 6" in body
+    assert "Invocation 5</span>" not in body
+    assert "25 invocations logged" in body
+    assert "href='?page=2'" in body
+    assert "aria-current='page'>1</span>" in body
+
+    page2 = client.get("/invocations?page=2", headers=AUTH).get_data(as_text=True)
+    assert _page_rows(page2) == 5
+    assert "Invocation 5" in page2
+    assert "Invocation 1" in page2
+    assert "Invocation 6</span>" not in page2
+    assert "href='?page=1'>Previous</a>" in page2
+    assert "aria-current='page'>2</span>" in page2
+
+
+def test_invocations_page_size_and_bounds(client, logs):
+    _add_numbered_logs(logs, 25)
+    ten = client.get("/invocations?per_page=10&page=3", headers=AUTH).get_data(
+        as_text=True
+    )
+    assert _page_rows(ten) == 5
+    assert "Invocation 5" in ten and "Invocation 1" in ten
+    assert "href='?page=2&per_page=10'" in ten
+
+    invalid_size = client.get("/invocations?per_page=9999", headers=AUTH).get_data(
+        as_text=True
+    )
+    assert _page_rows(invalid_size) == 20
+
+    non_numeric = client.get(
+        "/invocations?page=abc&per_page=abc", headers=AUTH
+    ).get_data(as_text=True)
+    assert _page_rows(non_numeric) == 20
+
+    clamped_high = client.get("/invocations?page=999", headers=AUTH).get_data(
+        as_text=True
+    )
+    assert _page_rows(clamped_high) == 5
+    assert "aria-current='page'>2</span>" in clamped_high
+
+    clamped_low = client.get("/invocations?page=-3", headers=AUTH).get_data(
+        as_text=True
+    )
+    assert "aria-current='page'>1</span>" in clamped_low
+
+
+def test_invocations_capped_to_last_100(client, logs):
+    from app import app
+
+    assert app.config["INTENT_LOGS_MAXLEN"] == 100
+    _add_numbered_logs(logs, 120)
+    body = client.get("/invocations?per_page=50&page=2", headers=AUTH).get_data(
+        as_text=True
+    )
+    assert "100 invocations logged" in body
+    # Last 100 logs have ids 1..100; page 2 of 50/page holds 50..1 (oldest end).
+    assert "Invocation 50" in body
+    assert "Invocation 1" in body
+    assert "Invocation 101" not in body
+
+
 def test_status_invocations_count_endpoint(client, logs):
     """Verify status invocations count endpoint."""
     from endpoints import status

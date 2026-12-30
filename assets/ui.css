@@ -190,6 +190,16 @@
   border-color: var(--ma-accent);
   color: var(--ma-button-text);
 }
+#ma-app .ma-button.ma-disabled {
+  opacity: 0.5;
+}
+#ma-app .ma-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
 #ma-app .ma-link {
   border: 0;
   background: transparent;
