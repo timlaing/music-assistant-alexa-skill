@@ -266,8 +266,20 @@ def test_play_with_apl_adds_document_and_speaks(monkeypatch):
         "Alexa.Presentation.APL.RenderDocument",
         "AudioPlayer.Play",
     ]
-    assert response.should_end_session is True
+    # Unset, not True (ends the APL UserEvent session) and not False (opens mic).
+    assert response.should_end_session is None
+    assert "shouldEndSession" not in _as_dict(response)
     assert "Playing Song" in response.output_speech.ssml
+
+
+def test_play_with_apl_without_rendered_document_ends_session(monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    # add_apl is a no-op without metadata: no RenderDocument means normal
+    # AudioPlayer session handling applies.
+    monkeypatch.setattr(util, "add_apl", lambda *a, **kw: None)
+    response = util.play("https://x/song.mp3", 0, None, _builder(), supports_apl=True)
+    assert _directive_types(response) == ["AudioPlayer.Play"]
+    assert response.should_end_session is True
 
 
 def test_play_metadata_push_failure_is_non_fatal(monkeypatch):

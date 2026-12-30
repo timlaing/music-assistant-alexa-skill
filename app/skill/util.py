@@ -6,7 +6,10 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 import requests
 from app_settings import get_setting
-from ask_sdk_model.interfaces.alexa.presentation.apl import ExecuteCommandsDirective
+from ask_sdk_model.interfaces.alexa.presentation.apl import (
+    ExecuteCommandsDirective,
+    RenderDocumentDirective,
+)
 from ask_sdk_model.interfaces.audioplayer import (
     AudioItem,
     AudioItemMetadata,
@@ -384,7 +387,17 @@ def play(
     if supports_apl and apl_enabled():
         add_apl(response_builder, device_id=device_id, initial_offset_ms=offset)
     _add_play_directive(response_builder, url, offset)
-    response_builder.set_should_end_session(True)
+    if any(
+        isinstance(d, RenderDocumentDirective)
+        for d in (response_builder.response.directives or [])
+    ):
+        # Leave shouldEndSession unset so the APL document's SendEvent
+        # MetadataRefresh UserEvents keep the session (and screen) alive
+        # without opening the microphone (#101, #203). shouldEndSession
+        # true would end the session and drop those UserEvents.
+        response_builder.set_should_end_session(None)
+    else:
+        response_builder.set_should_end_session(True)
 
     if text:
         response_builder.speak(text)

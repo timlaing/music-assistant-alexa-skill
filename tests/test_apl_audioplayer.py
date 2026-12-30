@@ -88,7 +88,9 @@ def test_launch_with_apl_emits_render_document_and_audioplayer_play(
     assert stream["offsetInMilliseconds"] == 0
     assert stream["url"] == STREAM
     assert stream["token"] == STREAM
-    assert response["shouldEndSession"] is True
+    # Unset (not True) keeps the session alive for MetadataRefresh UserEvents;
+    # unset (not False) avoids opening the mic on the screen Echo (#101, #203).
+    assert "shouldEndSession" not in response
     # Audio is streamed by AudioPlayer, never by an APL Video component.
     assert "Video" not in str(document["layouts"])
     assert "ControlMedia" not in str(document)
@@ -448,3 +450,53 @@ def test_apl_play_seeds_slider_from_audioplayer_offset(monkeypatch):
     assert item["timingAgeMs"] == 0
     assert item["durationMs"] == 395000
     assert response.directives[1].audio_item.stream.offset_in_milliseconds == 120_000
+
+
+def test_apl_resume_leaves_session_open_for_metadata_refresh(monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    shared_store.set_ma(
+        {"streamUrl": STREAM, "title": "First", "imageUrl": "https://x/a.jpg"}
+    )
+    resume = invoke(event("IntentRequest", intent="AMAZON.ResumeIntent", apl=True))
+    assert _directive_types(resume) == [
+        "Alexa.Presentation.APL.RenderDocument",
+        "AudioPlayer.Play",
+    ]
+    assert "shouldEndSession" not in resume
+
+    # Simulate the track/radio song changing on MA while APL stays on screen:
+    # the follow-up MetadataRefresh UserEvent must still reach the skill and
+    # receive updated artwork/title without ending the session or opening mic.
+    shared_store.set_ma(
+        {
+            "streamUrl": STREAM + "?next=1",
+            "title": "Second",
+            "artist": "Artist",
+            "imageUrl": "https://x/b.jpg",
+        }
+    )
+    refresh = invoke(_apl_event(arguments=["MetadataRefresh", "1"]))
+    assert "shouldEndSession" not in refresh
+    assert "Alexa.Presentation.APL.ExecuteCommands" in _directive_types(refresh)
+    commands = _commands(refresh)
+    titles = [
+        c["value"]
+        for c in commands
+        if c.get("componentId") == "Audio_PrimaryText" and c.get("property") == "text"
+    ]
+    covers = [
+        c["value"]
+        for c in commands
+        if c.get("componentId") == "Audio_CoverArt"
+        and c.get("property") == "imageSource"
+    ]
+    assert "Second" in titles
+    assert "https://x/b.jpg" in covers
+
+
+def test_play_without_apl_device_still_ends_session(monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    shared_store.set_ma({"streamUrl": STREAM, "title": "Song"})
+    response = invoke(event("LaunchRequest", apl=False))
+    assert _directive_types(response) == ["AudioPlayer.Play"]
+    assert response["shouldEndSession"] is True
