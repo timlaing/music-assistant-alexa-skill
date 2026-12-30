@@ -82,7 +82,8 @@ def test_render_document_tokens_unique_per_render_and_tracked(enable_apl):
     second = ResponseFactory()
     token1 = apl.add_apl(first, device_id="echo-1")
     token2 = apl.add_apl(second, device_id="echo-1")
-    assert token1 and token2
+    assert token1
+    assert token2
     assert token1 != token2
     assert token1.startswith("playbackToken-")
     assert first.response.directives[0].token == token1

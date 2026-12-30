@@ -1029,6 +1029,41 @@ class APLUserEventHandler(AbstractRequestHandler):
         player_id = device_mapping.get_player_for_device(_device_id_from(handler_input))
         return self._handle_refresh(handler_input, player_id)
 
+    def _apply_refresh_directives(
+        self, handler_input, player_id, device_id, info, changed
+    ):
+        """Re-assert APL when displaced, else apply metadata and schedule refresh."""
+        rb = handler_input.response_builder
+        if not info.get("audioSources"):
+            logger.warning("No audio sources available for metadata refresh")
+        elif self._should_reassert_apl(handler_input, device_id):
+            logger.info("Re-asserting APL document over native player screen")
+            try:
+                apl.add_apl(rb, device_id=device_id)
+                return rb.set_should_end_session(None).response
+            except Exception:
+                logger.exception("Failed to re-assert APL document")
+        elif changed:
+            try:
+                util.update_apl_metadata(
+                    rb,
+                    metadata_info=info,
+                    player_id=player_id,
+                    handler_input=handler_input,
+                    device_id=device_id,
+                )
+                logger.info("APL metadata update directive added to response")
+            except Exception:
+                logger.exception("Failed to update APL metadata")
+
+        try:
+            util.schedule_apl_refresh(
+                rb, handler_input=handler_input, device_id=device_id
+            )
+        except Exception:
+            logger.exception("Failed to schedule APL refresh")
+        return None
+
     @staticmethod
     def _should_reassert_apl(handler_input, device_id):
         """True when APL must be re-rendered (without touching AudioPlayer).
@@ -1075,37 +1110,11 @@ class APLUserEventHandler(AbstractRequestHandler):
             logger.exception("Failed to fetch latest metadata")
 
         info = info if info is not None else data.get_info()
-        has_stream = bool(info.get("audioSources"))
-        if not has_stream:
-            logger.warning("No audio sources available for metadata refresh")
-
-        if has_stream and self._should_reassert_apl(handler_input, device_id):
-            logger.info("Re-asserting APL document over native player screen")
-            try:
-                apl.add_apl(rb, device_id=device_id)
-                return rb.set_should_end_session(None).response
-            except Exception:
-                logger.exception("Failed to re-assert APL document")
-
-        if has_stream and changed:
-            try:
-                util.update_apl_metadata(
-                    rb,
-                    metadata_info=info,
-                    player_id=player_id,
-                    handler_input=handler_input,
-                    device_id=device_id,
-                )
-                logger.info("APL metadata update directive added to response")
-            except Exception:
-                logger.exception("Failed to update APL metadata")
-
-        try:
-            util.schedule_apl_refresh(
-                rb, handler_input=handler_input, device_id=device_id
-            )
-        except Exception:
-            logger.exception("Failed to schedule APL refresh")
+        reasserted = self._apply_refresh_directives(
+            handler_input, player_id, device_id, info, changed
+        )
+        if reasserted is not None:
+            return reasserted
 
         # Leave shouldEndSession unset to allow continued UserEvents.
         # Unset, not False: False opens the mic on every refresh and ducks the
