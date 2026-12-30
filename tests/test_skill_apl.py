@@ -32,7 +32,7 @@ def test_add_apl_injects_metadata_into_document():
     builder = ResponseFactory()
     apl.add_apl(builder)
     directive = _directive(builder)
-    assert directive.token == "playbackToken"
+    assert directive.token.startswith("playbackToken-")
     assert directive.datasources == {}
     item = directive.document["mainTemplate"]["items"][0]
     assert item["audioSources"] == "https://streams.example.com/music/song.mp3"
@@ -204,12 +204,12 @@ def test_background_refresh_keeps_blur_and_scrim(monkeypatch):
     background_commands = [
         command
         for command in commands
-        if command.get("componentId") == "AlexaBackground"
+        if command.get("property") == "backgroundImageSource"
     ]
     assert background_commands == [
         {
             "type": "SetValue",
-            "componentId": "AlexaBackground",
+            "componentId": "AudioPlayerRoot",
             "property": "backgroundImageSource",
             "value": "https://cdn.example.com/new-bg.jpg",
         }

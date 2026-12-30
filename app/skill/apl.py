@@ -5,6 +5,9 @@ import logging
 import math
 import os
 import sys
+import threading
+import time
+import uuid
 
 from ask_sdk_model.interfaces.alexa.presentation.apl import RenderDocumentDirective
 
@@ -112,6 +115,53 @@ def _template_values(metadata, start_paused, paused_offset_ms, initial_offset_ms
     }
 
 
+DEFAULT_APL_TOKEN = "playbackToken"
+_DEFAULT_DEVICE_KEY = "__default__"
+_REASSERT_INTERVAL_SECONDS = 5.0
+
+_token_lock = threading.Lock()
+_device_tokens = {}
+_reassert_times = {}
+
+
+def _record_rendered_token(device_id, token):
+    key = device_id or _DEFAULT_DEVICE_KEY
+    now = time.monotonic()
+    with _token_lock:
+        if len(_device_tokens) > 256 and key not in _device_tokens:
+            oldest = next(iter(_device_tokens))
+            _device_tokens.pop(oldest, None)
+            _reassert_times.pop(oldest, None)
+        _device_tokens[key] = token
+        # A fresh render also resets the screen re-assertion throttle.
+        _reassert_times[key] = now
+
+
+def last_rendered_token(device_id=None):
+    """Most recent RenderDocument token sent for this device, if any."""
+    with _token_lock:
+        return _device_tokens.get(device_id) or _device_tokens.get(_DEFAULT_DEVICE_KEY)
+
+
+def displayed_token(handler_input):
+    """Token of the APL document the device reports in its visual context."""
+    context = getattr(handler_input.request_envelope, "context", None)
+    apl_state = getattr(context, "alexa_presentation_apl", None)
+    return getattr(apl_state, "token", None)
+
+
+def can_reassert(device_id):
+    """Rate-limit full APL re-assertions when the native player covers the screen."""
+    key = device_id or _DEFAULT_DEVICE_KEY
+    now = time.monotonic()
+    with _token_lock:
+        last = _reassert_times.get(key)
+        if last is not None and now - last < _REASSERT_INTERVAL_SECONDS:
+            return False
+        _reassert_times[key] = now
+        return True
+
+
 def add_apl(
     response_builder,
     start_paused=False,
@@ -119,12 +169,12 @@ def add_apl(
     device_id=None,
     initial_offset_ms=None,
 ):
-    # type: (ResponseFactory, bool, object, object, object) -> None
-    """Add the RenderDocumentDirective to the response with APL document."""
+    # type: (ResponseFactory, bool, object, object, object) -> object
+    """Add a RenderDocumentDirective with a unique presentation token."""
     metadata = _get_metadata(device_id) if device_id else _get_metadata()
     if not metadata:
         logging.warning("No metadata available for APL rendering")
-        return
+        return None
 
     apl_document = _load_apl_template()
     _set_autoplay(apl_document, not start_paused)
@@ -137,11 +187,14 @@ def add_apl(
     except (KeyError, IndexError):
         logging.warning("Could not update mainTemplate in APL document")
 
+    # Unique token per render: reusing one token lets Alexa keep showing an
+    # earlier inflated presentation under that token instead of the new values.
+    token = "{}-{}".format(DEFAULT_APL_TOKEN, uuid.uuid4().hex)
+    _record_rendered_token(device_id, token)
     response_builder.add_directive(
-        RenderDocumentDirective(
-            token="playbackToken", document=apl_document, datasources={}
-        )
+        RenderDocumentDirective(token=token, document=apl_document, datasources={})
     )
+    return token
 
 
 def _get_metadata(device_id=None):

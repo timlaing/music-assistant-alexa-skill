@@ -403,8 +403,6 @@ def test_update_apl_metadata_builds_setvalue_commands(monkeypatch):
         "Audio_PrimaryText",
         "Audio_SecondaryText",
         "AudioPlayerRoot",
-        "Audio_CoverArt",
-        "AlexaBackground",
     }
     assert all(command["type"] == "SetValue" for command in commands)
 
@@ -432,9 +430,7 @@ def test_update_apl_metadata_sets_artwork(monkeypatch):
     commands = builder.response.directives[0].commands
     assert _apl_image_values(commands) == {
         ("AudioPlayerRoot", "coverImageSource"): "https://x/cover.jpg",
-        ("Audio_CoverArt", "imageSource"): "https://x/cover.jpg",
         ("AudioPlayerRoot", "backgroundImageSource"): "https://x/bg.jpg",
-        ("AlexaBackground", "backgroundImageSource"): "https://x/bg.jpg",
     }
 
 
@@ -449,9 +445,7 @@ def test_update_apl_metadata_clears_absent_artwork(monkeypatch):
     commands = builder.response.directives[0].commands
     assert _apl_image_values(commands) == {
         ("AudioPlayerRoot", "coverImageSource"): "",
-        ("Audio_CoverArt", "imageSource"): "",
         ("AudioPlayerRoot", "backgroundImageSource"): "",
-        ("AlexaBackground", "backgroundImageSource"): "",
     }
     assert {
         "type": "SetValue",

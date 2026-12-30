@@ -25,7 +25,12 @@ from ask_sdk_model.interfaces.display import Image, ImageInstance
 from public_urls import quote_url, rewrite_stream_url
 
 from . import data
-from .apl import add_apl
+from .apl import (
+    DEFAULT_APL_TOKEN,
+    add_apl,
+    displayed_token,
+    last_rendered_token,
+)
 
 
 def apl_enabled():
@@ -338,24 +343,63 @@ def _add_play_directive(response_builder, url, offset):
     )
 
 
-def add_apl_commands(response_builder, commands, token="playbackToken"):
+def resolve_apl_token(
+    response_builder=None,
+    token=None,
+    handler_input=None,
+    device_id=None,
+):
+    """Resolve the APL token ExecuteCommands must target.
+
+    A RenderDocument already queued in this response wins (Alexa displays it
+    first, then runs the commands). Otherwise target the document currently
+    on the device, falling back to our last render for this device.
+    """
+    if token:
+        return token
+    directives = (
+        (response_builder.response.directives or [])
+        if response_builder is not None and response_builder.response is not None
+        else []
+    )
+    for directive in directives:
+        if isinstance(directive, RenderDocumentDirective) and directive.token:
+            return directive.token
+    if handler_input is not None:
+        screen_token = displayed_token(handler_input)
+        if screen_token:
+            return screen_token
+    return last_rendered_token(device_id) or DEFAULT_APL_TOKEN
+
+
+def add_apl_commands(
+    response_builder,
+    commands,
+    token=None,
+    handler_input=None,
+    device_id=None,
+):
     """Append commands to the pending ExecuteCommands directive, or create one."""
     if not commands or not apl_enabled():
         return
-    directives = response_builder.response.directives
-    if (
-        directives
-        and isinstance(directives[-1], ExecuteCommandsDirective)
-        and directives[-1].token == token
-    ):
-        directives[-1].commands.extend(commands)
-    else:
-        response_builder.add_directive(
-            ExecuteCommandsDirective(commands=list(commands), token=token)
-        )
+    token = resolve_apl_token(response_builder, token, handler_input, device_id)
+    directives = response_builder.response.directives or []
+    for directive in reversed(directives):
+        if isinstance(directive, ExecuteCommandsDirective) and directive.token == token:
+            directive.commands.extend(commands)
+            return
+    response_builder.add_directive(
+        ExecuteCommandsDirective(commands=list(commands), token=token)
+    )
 
 
-def apl_set_paused(response_builder, paused):
+def apl_set_paused(
+    response_builder,
+    paused,
+    token=None,
+    handler_input=None,
+    device_id=None,
+):
     """Freeze or resume the screen's progress clock and transport icon."""
     if not apl_enabled():
         return
@@ -365,7 +409,13 @@ def apl_set_paused(response_builder, paused):
         _apl_set("checked", not paused, component_id=button_id)
         for button_id in _APL_TRANSPORT_BUTTONS
     )
-    add_apl_commands(response_builder, commands)
+    add_apl_commands(
+        response_builder,
+        commands,
+        token=token,
+        handler_input=handler_input,
+        device_id=device_id,
+    )
 
 
 def play(
@@ -465,9 +515,9 @@ def play_later(url, response_builder, expected_previous_token=None):
     return response_builder.response
 
 
-def stop(text, response_builder):
+def stop(text, response_builder, device_id=None):
     response_builder.add_directive(StopDirective())
-    apl_set_paused(response_builder, True)
+    apl_set_paused(response_builder, True, device_id=device_id)
 
     if text:
         response_builder.speak(text)
@@ -538,7 +588,7 @@ def pause(
                     logging.exception("Failed to re-render APL on session new")
                     return response_builder.set_should_end_session(False).response
             response_builder.add_directive(StopDirective())
-            apl_set_paused(response_builder, True)
+            apl_set_paused(response_builder, True, device_id=device_id)
             response_builder.set_should_end_session(False)
         except Exception:
             logging.exception(
@@ -670,7 +720,14 @@ def _apl_timing_commands(info, player_id=None):
     return commands
 
 
-def update_apl_metadata(response_builder, metadata_info=None, player_id=None):
+def update_apl_metadata(
+    response_builder,
+    metadata_info=None,
+    player_id=None,
+    token=None,
+    handler_input=None,
+    device_id=None,
+):
     """Update the APL document with the latest metadata without interrupting playback.
 
     This function sends ExecuteCommands directives to update only the text, image and
@@ -692,19 +749,16 @@ def update_apl_metadata(response_builder, metadata_info=None, player_id=None):
         # Build SetValue commands to update individual components
         commands = []
 
-        # Update primary text (song title)
-        if info.get("primaryText"):
-            commands.append(
-                {
-                    "type": "SetValue",
-                    "componentId": "Audio_PrimaryText",
-                    "property": "text",
-                    "value": info["primaryText"],
-                }
-            )
-
-        # Always set secondary text so an item without artist/album clears
-        # the previous item's text (issue #171 review feedback).
+        # Always set both text fields so an item missing a title or artist
+        # clears the previous item's text (issue #171 review feedback).
+        commands.append(
+            {
+                "type": "SetValue",
+                "componentId": "Audio_PrimaryText",
+                "property": "text",
+                "value": info.get("primaryText") or "",
+            }
+        )
         commands.append(
             {
                 "type": "SetValue",
@@ -716,33 +770,13 @@ def update_apl_metadata(response_builder, metadata_info=None, player_id=None):
 
         # Always set cover and background values (using "" when no artwork is
         # available) so switching to an item without artwork clears stale images
-        # left on screen by the previous item (issue #171).
+        # left on screen by the previous item (issue #171). Both are root bind
+        # variables referenced by AlexaImage/AlexaBackground; setting layout
+        # parameter properties (e.g. imageSource) via SetValue is a no-op.
         commands.extend(
             [
-                {
-                    "type": "SetValue",
-                    "componentId": "AudioPlayerRoot",
-                    "property": "coverImageSource",
-                    "value": cover_image,
-                },
-                {
-                    "type": "SetValue",
-                    "componentId": "Audio_CoverArt",
-                    "property": "imageSource",
-                    "value": cover_image,
-                },
-                {
-                    "type": "SetValue",
-                    "componentId": "AudioPlayerRoot",
-                    "property": "backgroundImageSource",
-                    "value": background_image,
-                },
-                {
-                    "type": "SetValue",
-                    "componentId": "AlexaBackground",
-                    "property": "backgroundImageSource",
-                    "value": background_image,
-                },
+                _apl_set("coverImageSource", cover_image),
+                _apl_set("backgroundImageSource", background_image),
             ]
         )
 
@@ -750,7 +784,13 @@ def update_apl_metadata(response_builder, metadata_info=None, player_id=None):
 
         # Send ExecuteCommands directive if we have any commands
         if commands:
-            add_apl_commands(response_builder, commands)
+            add_apl_commands(
+                response_builder,
+                commands,
+                token=token,
+                handler_input=handler_input,
+                device_id=device_id,
+            )
         else:
             logging.warning("No SetValue commands generated - no metadata to update")
 
@@ -758,7 +798,13 @@ def update_apl_metadata(response_builder, metadata_info=None, player_id=None):
         logging.exception("Error while updating APL metadata")
 
 
-def schedule_apl_refresh(response_builder, delay_ms=1000):
+def schedule_apl_refresh(
+    response_builder,
+    delay_ms=1000,
+    token=None,
+    handler_input=None,
+    device_id=None,
+):
     """Schedule the next APL metadata refresh via a UserEvent.
 
     This keeps refreshes alive even if the onMount loop does not repeat.
@@ -775,6 +821,12 @@ def schedule_apl_refresh(response_builder, delay_ms=1000):
             },
         ]
 
-        add_apl_commands(response_builder, commands)
+        add_apl_commands(
+            response_builder,
+            commands,
+            token=token,
+            handler_input=handler_input,
+            device_id=device_id,
+        )
     except Exception:
         logging.exception("Error while scheduling APL refresh")

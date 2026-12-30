@@ -487,8 +487,8 @@ def test_apl_resume_leaves_session_open_for_metadata_refresh(monkeypatch):
     covers = [
         c["value"]
         for c in commands
-        if c.get("componentId") == "Audio_CoverArt"
-        and c.get("property") == "imageSource"
+        if c.get("componentId") == "AudioPlayerRoot"
+        and c.get("property") == "coverImageSource"
     ]
     assert "Second" in titles
     assert "https://x/b.jpg" in covers

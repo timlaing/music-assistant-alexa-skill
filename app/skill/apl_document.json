@@ -133,6 +133,11 @@
               "value": "${durationMs}"
             },
             {
+              "name": "timingAgeMs",
+              "type": "number",
+              "value": "${timingAgeMs}"
+            },
+            {
               "name": "liveStream",
               "type": "boolean",
               "value": "${liveStream}"
@@ -146,6 +151,16 @@
               "name": "sliderType",
               "type": "string",
               "value": "${sliderType}"
+            },
+            {
+              "name": "coverImageSource",
+              "type": "string",
+              "value": "${coverImageSource}"
+            },
+            {
+              "name": "backgroundImageSource",
+              "type": "string",
+              "value": "${backgroundImageSource}"
             },
             {
               "name": "sliderThumbPosition",
@@ -432,7 +447,7 @@
                               "display": "${!liveStream ? 'normal' : 'none'}",
                               "playPauseToggleButtonId": "playPauseToggleButtonId",
                               "primaryControlSize": "@primaryControlSize",
-                              "secondaryControls": "none",
+                              "secondaryControls": "${audioControlType == 'skip' ? 'skip' : 'none'}",
                               "secondaryControlSize": "@secondaryControlSize",
                               "autoplay": true,
                               "theme": "${viewport.theme}",

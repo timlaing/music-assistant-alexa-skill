@@ -19,6 +19,7 @@ from ask_sdk_core.dispatch_components import (
 from ask_sdk_core.utils import is_intent_name, is_request_type
 
 from . import (
+    apl,
     data,
     device_mapping,
     echo_position,
@@ -504,7 +505,11 @@ class CancelOrStopIntentHandler(AbstractRequestHandler):
         logger.info("In CancelOrStopIntentHandler")
         _ = handler_input.attributes_manager.request_attributes["_"]
         _sync_to_ma_unless_echo(handler_input, "stop")
-        return util.stop(_(data.STOP_MSG), handler_input.response_builder)
+        return util.stop(
+            _(data.STOP_MSG),
+            handler_input.response_builder,
+            device_id=_device_id_from(handler_input),
+        )
 
 
 class PauseIntentHandler(AbstractRequestHandler):
@@ -936,6 +941,7 @@ def _apply_live_actions(handler_input, player_id, actions, store):
     from ask_sdk_model.interfaces.audioplayer import StopDirective
 
     rb = handler_input.response_builder
+    device_id = _device_id_from(handler_input)
     stream_changed = "stream" in actions and bool(store.get("streamUrl"))
     after = actions
     if stream_changed:
@@ -950,6 +956,7 @@ def _apply_live_actions(handler_input, player_id, actions, store):
             response_builder=rb,
             supports_apl=True,
             validate=False,
+            device_id=device_id,
         )
         shared_store.set_rendered_stream(player_id, url)
     last_control = next(
@@ -957,11 +964,11 @@ def _apply_live_actions(handler_input, player_id, actions, store):
     )
     if last_control == "pause":
         rb.add_directive(StopDirective())
-        util.apl_set_paused(rb, True)
+        util.apl_set_paused(rb, True, handler_input=handler_input, device_id=device_id)
     elif last_control == "resume" and not stream_changed:
         url = store.get("streamUrl") or data.get_info().get("audioSources")
         if url:
-            offset = util.get_resume_offset(_device_id_from(handler_input), url)
+            offset = util.get_resume_offset(device_id, url)
             util.play(
                 url=url,
                 offset=offset,
@@ -969,11 +976,22 @@ def _apply_live_actions(handler_input, player_id, actions, store):
                 response_builder=rb,
                 supports_apl=True,
                 validate=False,
+                device_id=device_id,
             )
         else:
-            util.apl_set_paused(rb, False)
+            util.apl_set_paused(
+                rb, False, handler_input=handler_input, device_id=device_id
+            )
     if not stream_changed:
-        util.schedule_apl_refresh(rb)
+        # Keep text, artwork and timing fresh alongside pause/resume commands
+        # instead of returning only Idle + SendEvent.
+        util.update_apl_metadata(
+            rb,
+            player_id=player_id,
+            handler_input=handler_input,
+            device_id=device_id,
+        )
+        util.schedule_apl_refresh(rb, handler_input=handler_input, device_id=device_id)
     return rb.set_should_end_session(None).response
 
 
@@ -1011,9 +1029,30 @@ class APLUserEventHandler(AbstractRequestHandler):
         player_id = device_mapping.get_player_for_device(_device_id_from(handler_input))
         return self._handle_refresh(handler_input, player_id)
 
+    @staticmethod
+    def _should_reassert_apl(handler_input, device_id):
+        """True when APL must be re-rendered (without touching AudioPlayer).
+
+        Native AudioPlayer cards can displace our APL screen on Echo Show, and
+        ExecuteCommands responses cannot pull APL back in front. In-session
+        UserEvent responses can; throttle re-renders so a refused render does
+        not loop on every refresh tick. AudioPlayer event responses (such as
+        PlaybackStarted) do not allow APL directives, so re-assert only here.
+        """
+        if not _supports_apl(handler_input) or not util.apl_enabled():
+            return False
+        expected = apl.last_rendered_token(device_id)
+        if not expected:
+            return False
+        screen = apl.displayed_token(handler_input)
+        if screen is None or screen != expected:
+            return apl.can_reassert(device_id)
+        return False
+
     def _handle_refresh(self, handler_input, player_id):
         """Refresh metadata and apply any live-page report or MA command."""
         rb = handler_input.response_builder
+        device_id = _device_id_from(handler_input)
         try:
             live_response = _handle_live_page(handler_input, player_id)
             if live_response is not None:
@@ -1024,7 +1063,7 @@ class APLUserEventHandler(AbstractRequestHandler):
         changed = False
         info = None
         try:
-            result = data.get_latest(_device_id_from(handler_input), track_changes=True)
+            result = data.get_latest(device_id, track_changes=True)
             changed = bool(result and result.get("changed"))
             if isinstance(result, dict) and isinstance(result.get("info"), dict):
                 info = result["info"]
@@ -1036,17 +1075,35 @@ class APLUserEventHandler(AbstractRequestHandler):
             logger.exception("Failed to fetch latest metadata")
 
         info = info if info is not None else data.get_info()
-        if not info.get("audioSources"):
+        has_stream = bool(info.get("audioSources"))
+        if not has_stream:
             logger.warning("No audio sources available for metadata refresh")
-        elif changed:
+
+        if has_stream and self._should_reassert_apl(handler_input, device_id):
+            logger.info("Re-asserting APL document over native player screen")
             try:
-                util.update_apl_metadata(rb, metadata_info=info, player_id=player_id)
+                apl.add_apl(rb, device_id=device_id)
+                return rb.set_should_end_session(None).response
+            except Exception:
+                logger.exception("Failed to re-assert APL document")
+
+        if has_stream and changed:
+            try:
+                util.update_apl_metadata(
+                    rb,
+                    metadata_info=info,
+                    player_id=player_id,
+                    handler_input=handler_input,
+                    device_id=device_id,
+                )
                 logger.info("APL metadata update directive added to response")
             except Exception:
                 logger.exception("Failed to update APL metadata")
 
         try:
-            util.schedule_apl_refresh(rb)
+            util.schedule_apl_refresh(
+                rb, handler_input=handler_input, device_id=device_id
+            )
         except Exception:
             logger.exception("Failed to schedule APL refresh")
 
@@ -1071,7 +1128,9 @@ def _apl_transport_pause(handler_input):
 
     rb = handler_input.response_builder
     rb.add_directive(StopDirective())
-    util.apl_set_paused(rb, True)
+    util.apl_set_paused(
+        rb, True, handler_input=handler_input, device_id=_device_id_from(handler_input)
+    )
 
 
 def _apl_transport_play(handler_input):
@@ -1080,7 +1139,7 @@ def _apl_transport_play(handler_input):
     url, _audio = _get_stream_url(handler_input.request_envelope.request)
     if not url:
         _sync_to_ma_unless_echo(handler_input, "resume")
-        util.apl_set_paused(rb, False)
+        util.apl_set_paused(rb, False, handler_input=handler_input, device_id=device_id)
         return
     _sync_to_ma_for_apl_transport(handler_input, "resume", "resume_apl")
     util.play(
@@ -1090,6 +1149,7 @@ def _apl_transport_play(handler_input):
         response_builder=rb,
         supports_apl=True,
         validate=False,
+        device_id=device_id,
     )
 
 
@@ -1101,7 +1161,12 @@ def _apl_transport_skip(handler_input, command):
             _sanitize_log_value(command),
             _sanitize_log_value(player_id),
         )
-    util.apl_set_paused(handler_input.response_builder, False)
+    util.apl_set_paused(
+        handler_input.response_builder,
+        False,
+        handler_input=handler_input,
+        device_id=_device_id_from(handler_input),
+    )
 
 
 def _apl_transport_seek(handler_input, value):
@@ -1114,7 +1179,12 @@ def _apl_transport_seek(handler_input, value):
             logger.warning(
                 "Failed to seek MA player %s", _sanitize_log_value(player_id)
             )
-        util.apl_set_paused(handler_input.response_builder, False)
+        util.apl_set_paused(
+            handler_input.response_builder,
+            False,
+            handler_input=handler_input,
+            device_id=_device_id_from(handler_input),
+        )
 
 
 class APLTransportEventHandler(AbstractRequestHandler):
@@ -1146,7 +1216,11 @@ class APLTransportEventHandler(AbstractRequestHandler):
                 _sanitize_log_value(command),
             )
         rb = handler_input.response_builder
-        util.schedule_apl_refresh(rb)
+        util.schedule_apl_refresh(
+            rb,
+            handler_input=handler_input,
+            device_id=_device_id_from(handler_input),
+        )
         return rb.set_should_end_session(None).response
 
 
@@ -1247,7 +1321,11 @@ class PauseCommandHandler(AbstractRequestHandler):
         if player_id:
             # A start still pending after a spoken answer must not override the button.
             playback_requests.begin(player_id)
-        return util.stop(text=None, response_builder=handler_input.response_builder)
+        return util.stop(
+            text=None,
+            response_builder=handler_input.response_builder,
+            device_id=_device_id_from(handler_input),
+        )
 
 
 # ###################################################################

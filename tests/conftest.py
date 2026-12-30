@@ -16,8 +16,10 @@ os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 def isolated_state(monkeypatch, tmp_path):
     monkeypatch.setenv("APP_SETTINGS_PATH", str(tmp_path / "app-settings.json"))
     import shared_store
-    from skill import data, ma_control, playback_requests
+    from skill import apl, data, ma_control, playback_requests
 
+    monkeypatch.setattr(apl, "_device_tokens", {})
+    monkeypatch.setattr(apl, "_reassert_times", {})
     monkeypatch.setattr(shared_store, "_player_snapshots", {})
     monkeypatch.setattr(shared_store, "_device_players", {})
     monkeypatch.setattr(data, "_device_meta_sig", {})

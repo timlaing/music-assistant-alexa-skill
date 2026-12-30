@@ -591,7 +591,10 @@ def test_runtime_visibility_transitions_on_one_rendered_document(monkeypatch):
     live_controls = containers[0]["items"][0]["item"][2]
     indeterminate_controls = containers[2]["items"][1]
     assert bounded_controls["display"] == "${!liveStream ? 'normal' : 'none'}"
-    assert bounded_controls["secondaryControls"] == "none"
+    assert (
+        bounded_controls["secondaryControls"]
+        == "${audioControlType == 'skip' ? 'skip' : 'none'}"
+    )
     assert "skip" in bounded_controls["secondaryControlsAVGLeft"]
     assert "skip" in bounded_controls["secondaryControlsAVGRight"]
     assert bounded_controls["secondaryControlsLeftAction"]["arguments"] == [
