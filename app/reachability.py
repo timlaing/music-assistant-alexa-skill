@@ -23,9 +23,24 @@ _AUDIO_CHECK = "Public audio delivery"
 
 # The Current audio row streams a range-limited GET instead of a HEAD: a
 # proxy can answer HEAD 200 while the Echo's real GET is buffered, challenged
-# or broken. /flow/ URLs are one-shot per session, so only the first bytes
-# are requested and an unbounded body is never read.
+# or broken. Only non-one-shot URLs get that byte check: MA's one-shot stream
+# endpoints (issue #190) are probed with HEAD instead, because even a 4 KiB
+# GET opens a flow that makes MA reset the active Echo's stream.
 _AUDIO_RANGE = {"Range": "bytes=0-4095"}
+
+# MA's stream endpoints are one-shot per playback session; keep in sync with
+# LIVE_STREAM_SEGMENTS in skill/data.py, plus /single/ (bounded or unbounded).
+# Exact path segments avoid matching ordinary file names like "my-flow-file".
+_ONE_SHOT_SEGMENTS = frozenset(
+    ("flow", "single", "source", "pluginsource", "announcement")
+)
+
+
+def _is_one_shot_stream(url):
+    """True for MA stream URLs that must never receive a ranged GET probe."""
+    segments = [part for part in urlparse(url or "").path.lower().split("/") if part]
+    return any(part in _ONE_SHOT_SEGMENTS for part in segments)
+
 
 # Statuses that mean the range request itself was rejected, not the stream;
 # these fall back to the previous HEAD probe rather than reporting failure.
@@ -845,8 +860,9 @@ def _probe_request_kwargs(ranged, share):
     """Request kwargs for one failover attempt, scaled to the budget left.
 
     ``ranged`` asks for the first bytes of the body: only the Current audio
-    row does, and only its first 4 KiB — a live one-shot /flow/ URL must
-    never be drained by the check (issue #48).
+    row for a non-one-shot URL does, and only its first 4 KiB — a live
+    one-shot /flow/ URL uses HEAD instead and never sends a body request
+    (issues #48, #190).
     """
     kwargs = {
         "timeout": (
@@ -861,7 +877,7 @@ def _probe_request_kwargs(ranged, share):
     return kwargs
 
 
-def _classify_probe(kind, ranged, response, deadline, result):
+def _classify_probe(kind, ranged, response, deadline, result, head_only=False):
     """Classify a completed probe response and record its status code.
 
     ``http_status`` is recorded only once the response has been classified:
@@ -871,14 +887,22 @@ def _classify_probe(kind, ranged, response, deadline, result):
     (Sourcery review).
 
     ``ranged`` says the response is the range-limited GET. When it is
-    False for the Current audio row, this is the plain HEAD the proxy's
-    refused range request fell back to: a HEAD proves connectivity, not
-    delivery, so a 2xx keeps the row yellow rather than green — with no
-    bytes seen, it must not claim a plain pass (issue #48 review).
+    False for the Current audio row, this is either the HEAD fallback after
+    the proxy refused a range request, or the intentional HEAD probe of a
+    one-shot stream URL (``head_only``, issue #190). A fallback HEAD proves
+    connectivity, not delivery, so a 2xx keeps the row yellow rather than
+    green; the intentional HEAD of a one-shot URL is a plain pass because
+    sending a GET there would interrupt active playback.
     """
     code = response.status_code
     if kind == "audio" and not ranged:
         result["http_status"] = code
+        if head_only and 200 <= code < 300:
+            return (
+                "reachable",
+                f"HTTPS reachable (HTTP {code}); HEAD used for a one-shot "
+                "stream URL to avoid interrupting playback",
+            )
         if 200 <= code < 300:
             return (
                 "warning",
@@ -976,14 +1000,18 @@ def _request_and_classify(session, kind, url, result, hostname, addresses):
 
     The Current audio row reads real bytes instead of sending a HEAD: a
     range-limited GET whose outcome ``_classify_probe`` records (issue #48).
-    When the proxy refuses the range request, the same address is retried
-    as the plain HEAD and the remaining addresses follow it, so the
+    One-shot MA stream URLs (/flow/, /single/, /source/, …) are the exception:
+    a GET there opens a new flow session and makes MA reset the active Echo's
+    stream, so they are probed with HEAD instead (issue #190). When the proxy
+    refuses the range request on a non-one-shot URL, the same address is
+    retried as the plain HEAD and the remaining addresses follow it, so the
     fallback shares this failover loop — and the budget its timeouts are
     scaled to — instead of running a single unbounded side request
     (Sourcery review).
     """
-    method = "GET" if kind in ("skill", "testaudio", "audio") else "HEAD"
-    ranged = kind == "audio"
+    ranged = kind == "audio" and not _is_one_shot_stream(url)
+    method = "GET" if kind in ("skill", "testaudio") or ranged else "HEAD"
+    head_only = kind == "audio" and not ranged
     ordered = sorted(addresses, key=lambda address: (address.version, int(address)))
     deadline = time.monotonic() + _FAILOVER_BUDGET_SECONDS
     index = 0
@@ -1001,11 +1029,10 @@ def _request_and_classify(session, kind, url, result, hostname, addresses):
         # connect + read of this attempt cannot overrun it (issue #53 review).
         share = min(1.0, remaining / (_CONNECT_TIMEOUT_SECONDS + _READ_TIMEOUT_SECONDS))
         request_kwargs = _probe_request_kwargs(ranged, share)
-        # The ranged one-shot GET is only retried when the connection never
-        # opened (the request cannot have reached the flow URL); an
-        # ambiguous failure raises instead of being re-sent (Sourcery
-        # review). The plain HEAD fallback and the repeatable probes fail
-        # over freely.
+        # The ranged GET is only retried when the connection never opened
+        # (the request cannot have reached the audio URL); an ambiguous
+        # failure raises instead of being re-sent (Sourcery review). HEAD
+        # probes — including one-shot stream HEADs — fail over freely.
         opened = _open_probe_attempt(
             session,
             method,
@@ -1026,9 +1053,12 @@ def _request_and_classify(session, kind, url, result, hostname, addresses):
                 # remaining addresses, rather than reporting the audio as
                 # broken (or abandoning the failover for one side request).
                 ranged = False
+                head_only = False  # a fallback HEAD does not claim a pass
                 method = "HEAD"
                 continue  # GET response closes here; the loop sends the HEAD
-            status, message = _classify_probe(kind, ranged, response, deadline, result)
+            status, message = _classify_probe(
+                kind, ranged, response, deadline, result, head_only=head_only
+            )
             was_reachable = status == "reachable"
             result.update(
                 status=_downgrade_split_horizon_pass(status, result), message=message

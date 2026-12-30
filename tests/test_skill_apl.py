@@ -141,3 +141,114 @@ def test_background_refresh_keeps_blur_and_scrim(monkeypatch):
         command.get("property") in ("backgroundBlur", "colorOverlay", "overlayGradient")
         for command in commands
     )
+
+
+# --- APL refreshes must never reopen an active /flow/ stream (issue #190) ----
+
+_REFRESH_PROPERTIES = frozenset(
+    (
+        "text",
+        "imageSource",
+        "coverImageSource",
+        "backgroundImageSource",
+        "durationMs",
+        "incomingElapsedMs",
+        "timingAgeMs",
+        "incomingTimingStamp",
+        "incomingQueueItemId",
+        "liveStream",
+        "audioControlType",
+        "sliderType",
+    )
+)
+
+
+def _assert_no_stream_commands(directives):
+    """Refresh directives only touch metadata — never the Video/media source."""
+    from ask_sdk_model.interfaces.alexa.presentation.apl import RenderDocumentDirective
+
+    assert directives
+    assert not any(
+        isinstance(d, RenderDocumentDirective)
+        or (isinstance(d, dict) and "document" in d)
+        for d in directives
+    )
+    commands = [
+        command
+        for directive in directives
+        for command in (
+            directive.get("commands", [])
+            if isinstance(directive, dict)
+            else getattr(directive, "commands", [])
+        )
+    ]
+    assert commands
+    assert not any(
+        command.get("type") in ("ControlMedia", "Play", "Stop")
+        or command.get("componentId") == "videoPlayer"
+        or command.get("property") in ("audioSources", "source")
+        for command in commands
+    )
+    for command in commands:
+        if command["type"] == "SetValue":
+            assert command["property"] in _REFRESH_PROPERTIES
+    return commands
+
+
+def test_update_apl_metadata_never_touches_the_audio_source(monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    from skill import data, util
+
+    shared_store.set_ma(
+        {
+            "streamUrl": "https://streams.example.com/flow/session/queue/item/Echo.mp3",
+            "title": "Song",
+            "artist": "Artist",
+            "imageUrl": "https://cdn.example.com/cover.jpg",
+            "queueItemId": "item-1",
+            "durationMs": 210000,
+            "elapsedMs": 3000,
+        }
+    )
+    data.select_stream(shared_store.get_ma())
+    builder = ResponseFactory()
+    util.update_apl_metadata(builder)
+    commands = _assert_no_stream_commands(builder.response.directives)
+    assert all(command["type"] == "SetValue" for command in commands)
+    assert _directive(builder).token == "playbackToken"
+
+
+def test_periodic_metadata_refresh_never_reopens_a_flow_stream(client, monkeypatch):
+    from test_live_page_contract import STREAM, _apl_event
+    from test_playback import AUTH, invoke
+
+    monkeypatch.setenv("ENABLE_APL", "true")
+    client.post(
+        "/ma/push-url", json={"streamUrl": STREAM, "title": "First"}, headers=AUTH
+    )
+    client.post(
+        "/ma/push-url", json={"streamUrl": STREAM, "title": "Second"}, headers=AUTH
+    )
+
+    response = invoke(_apl_event())
+    directives = response.get("directives", [])
+    commands = _assert_no_stream_commands(directives)
+    assert all(
+        command["type"] in ("SetValue", "Idle", "SendEvent") for command in commands
+    )
+    assert any(command["type"] == "Idle" for command in commands)
+    assert any(command["type"] == "SendEvent" for command in commands)
+    metadata = [
+        command
+        for command in commands
+        if command["type"] == "SetValue"
+        and command.get("componentId") == "Audio_PrimaryText"
+    ]
+    assert metadata == [
+        {
+            "type": "SetValue",
+            "componentId": "Audio_PrimaryText",
+            "property": "text",
+            "value": "Second",
+        }
+    ]

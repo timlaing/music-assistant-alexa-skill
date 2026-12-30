@@ -430,7 +430,7 @@ def _audio_probe_with_views(monkeypatch, local_view, public_view, kind="audio"):
     monkeypatch.setattr(reachability, "_public_addresses", lambda _host: public_view)
     session = Session(Response())
     result = probe(
-        "Current audio", "https://streams.example/flow/track.mp3", kind, session
+        "Current audio", "https://streams.example/music/track.mp3", kind, session
     )
     return result, session
 
@@ -528,7 +528,7 @@ def test_split_horizon_note_renders_as_warning_not_green():
     assert "[Resolves internally (LAN)" in diagnostics(result)
 
 
-# --- Current audio: range-limited byte delivery (issue #48) -----------------
+# --- Current audio: range-limited byte delivery (issue #48; #190) -----------
 
 
 class SequenceSession(Session):
@@ -557,7 +557,7 @@ def test_audio_probe_reports_bytes_it_received():
     session = Session(Response())
     result = probe(
         "Current audio",
-        "https://streams.example.com/flow/track.mp3?token=secret",
+        "https://streams.example.com/music/track.mp3?token=secret",
         "audio",
         session,
     )
@@ -566,7 +566,7 @@ def test_audio_probe_reports_bytes_it_received():
     assert kwargs["headers"] == {"Range": "bytes=0-4095"}
     assert kwargs["allow_redirects"] is False
     assert kwargs["stream"] is True  # never buffer the one-shot body eagerly
-    assert url.endswith("/flow/track.mp3?token=secret")  # live token preserved
+    assert url.endswith("/music/track.mp3?token=secret")  # live token preserved
     assert result["status"] == "reachable"
     delivered = len(json.dumps({"status": "ok"}).encode())  # the fixture body
     assert f"{delivered} bytes of audio/mpeg" in result["message"]
@@ -577,7 +577,7 @@ def test_audio_probe_fails_when_no_bytes_are_delivered():
     """A 200/206 that delivers nothing is a failure, not a green row."""
     result = probe(
         "Current audio",
-        "https://streams.example.com/flow/track.mp3",
+        "https://streams.example.com/music/track.mp3",
         "audio",
         Session(EmptyAudio()),
     )
@@ -600,7 +600,7 @@ def test_audio_probe_warns_on_non_audio_content_type():
     counted = CountingHtml()
     result = probe(
         "Current audio",
-        "https://streams.example.com/flow/track.mp3",
+        "https://streams.example.com/music/track.mp3",
         "audio",
         Session(counted),
     )
@@ -619,7 +619,7 @@ def test_audio_probe_fails_when_a_non_audio_response_delivers_no_bytes():
     """
     result = probe(
         "Current audio",
-        "https://streams.example.com/flow/track.mp3",
+        "https://streams.example.com/music/track.mp3",
         "audio",
         Session(EmptyAudio(headers={"Content-Type": "text/html"})),
     )
@@ -633,7 +633,7 @@ def test_audio_probe_falls_back_to_head_when_range_unsupported(code):
     session = SequenceSession(Response(code), Response(200))
     result = probe(
         "Current audio",
-        "https://streams.example.com/flow/track.mp3",
+        "https://streams.example.com/music/track.mp3",
         "audio",
         session,
     )
@@ -654,7 +654,7 @@ def test_audio_probe_fallback_failure_reports_no_stale_status():
     session = SequenceSession(Response(416), requests.Timeout())
     result = probe(
         "Current audio",
-        "https://streams.example.com/flow/track.mp3",
+        "https://streams.example.com/music/track.mp3",
         "audio",
         session,
     )
@@ -667,7 +667,7 @@ def test_audio_probe_fallback_still_reports_head_failure():
     session = SequenceSession(Response(416), Response(404))
     result = probe(
         "Current audio",
-        "https://streams.example.com/flow/track.mp3",
+        "https://streams.example.com/music/track.mp3",
         "audio",
         session,
     )
@@ -690,7 +690,7 @@ def test_audio_probe_fallback_head_fits_the_remaining_budget(monkeypatch):
     session = SequenceSession(Response(416), Response(200))
     result = probe(
         "Current audio",
-        "https://streams.example.com/flow/track.mp3",
+        "https://streams.example.com/music/track.mp3",
         "audio",
         session,
     )
@@ -721,7 +721,7 @@ def test_audio_probe_fallback_retries_the_remaining_addresses(monkeypatch):
     session = SequenceSession(Response(406), requests.ConnectionError(), Response(200))
     result = probe(
         "Current audio",
-        "https://streams.example.com/flow/track.mp3",
+        "https://streams.example.com/music/track.mp3",
         "audio",
         session,
     )
@@ -755,7 +755,7 @@ def test_audio_probe_416_on_an_empty_stream_fails_without_a_fallback():
     session = SequenceSession(empty)
     result = probe(
         "Current audio",
-        "https://streams.example.com/flow/track.mp3",
+        "https://streams.example.com/music/track.mp3",
         "audio",
         session,
     )
@@ -765,14 +765,14 @@ def test_audio_probe_416_on_an_empty_stream_fails_without_a_fallback():
     assert len(session.calls) == 1  # no HEAD fallback for an empty resource
 
 
-def test_audio_probe_never_re_sends_the_one_shot_ranged_get(monkeypatch):
-    """An ambiguous connection error must not trigger a second flow GET.
+def test_audio_probe_never_re_sends_an_ambiguous_ranged_get(monkeypatch):
+    """An ambiguous connection error must not trigger a second ranged GET.
 
     A connection error does not say whether the request reached the
-    server: re-sending it could hit the one-shot /flow/ URL twice —
-    consume a second session or interrupt playback — so the ranged GET is
-    sent exactly once and its failure is classified instead of retried
-    (Sourcery review).
+    server: re-sending a range-limited GET could hit the audio URL twice
+    or start a second session, so it is sent exactly once and its failure
+    is classified instead of retried (Sourcery review; issue #190 keeps
+    this guard on non-one-shot URLs while one-shot MA streams use HEAD).
     """
     monkeypatch.setattr(
         reachability,
@@ -785,7 +785,7 @@ def test_audio_probe_never_re_sends_the_one_shot_ranged_get(monkeypatch):
     session = SequenceSession(requests.ConnectionError())
     result = probe(
         "Current audio",
-        "https://streams.example.com/flow/track.mp3",
+        "https://streams.example.com/music/track.mp3",
         "audio",
         session,
     )
@@ -796,7 +796,7 @@ def test_audio_probe_never_re_sends_the_one_shot_ranged_get(monkeypatch):
 
 def test_audio_probe_advances_past_a_connection_never_opened(monkeypatch):
     """Only ambiguous failures are one-shot: a connection that never
-    opened cannot have reached the flow URL, so the next validated
+    opened cannot have reached the stream URL, so the next validated
     address still gets its turn instead of failing the audio check while
     a reachable address waits (Sourcery review).
     """
@@ -814,7 +814,7 @@ def test_audio_probe_advances_past_a_connection_never_opened(monkeypatch):
     session = SequenceSession(refused, Response())
     result = probe(
         "Current audio",
-        "https://streams.example.com/flow/track.mp3",
+        "https://streams.example.com/music/track.mp3",
         "audio",
         session,
     )
@@ -842,7 +842,7 @@ def test_audio_probe_reports_a_stalled_read_as_a_timeout():
             raise requests.ConnectionError(
                 urllib3.exceptions.ReadTimeoutError(
                     None,
-                    "https://streams.example.com/flow/track.mp3",
+                    "https://streams.example.com/music/track.mp3",
                     "read timed out",
                 )
             )
@@ -850,7 +850,7 @@ def test_audio_probe_reports_a_stalled_read_as_a_timeout():
     stalled = Stalled()
     result = probe(
         "Current audio",
-        "https://streams.example.com/flow/track.mp3",
+        "https://streams.example.com/music/track.mp3",
         "audio",
         Session(stalled),
     )
@@ -863,7 +863,7 @@ def test_audio_probe_does_not_follow_redirects():
     session = Session(Response(302))
     result = probe(
         "Current audio",
-        "https://streams.example.com/flow/track.mp3",
+        "https://streams.example.com/music/track.mp3",
         "audio",
         session,
     )
@@ -871,6 +871,154 @@ def test_audio_probe_does_not_follow_redirects():
     assert result["http_status"] == 302
     assert len(session.calls) == 1  # no fallback, no redirect follow
     assert session.calls[0][2]["allow_redirects"] is False
+
+
+# --- Current audio: one-shot MA streams use HEAD (issue #190) ---------------
+
+
+class NoBody(Response):
+    def iter_content(self, _size):
+        pytest.fail("a one-shot stream probe must never read a response body")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://streams.example.com/flow/session/queue/item/Echo.mp3?token=secret",
+        "https://streams.example.com/single/session/queue/item/Echo.mp3",
+        "https://streams.example.com/source/session/line-in/Echo.mp3",
+        "https://streams.example.com/pluginsource/session/source/Echo.mp3",
+        "https://streams.example.com/announcement/session/Echo.mp3",
+    ],
+)
+def test_one_shot_audio_urls_are_probed_with_head(url):
+    """A one-shot MA stream must never receive a ranged GET during status checks.
+
+    Even a 4 KiB GET opens a fresh flow session and makes MA reset the active
+    Echo's stream; HEAD answers 200 on MA and nginx without consuming a
+    session (issue #190). Issue #48's byte verification stays on non-one-shot
+    URLs and the test-audio route.
+    """
+    session = Session(NoBody())
+    result = probe("Current audio", url, "audio", session)
+    assert len(session.calls) == 1
+    method, requested, kwargs = session.calls[0]
+    assert method == "HEAD"
+    assert requested == url
+    assert "headers" not in kwargs  # no Range header
+    assert kwargs["stream"] is True
+    assert kwargs["allow_redirects"] is False
+    assert result["status"] == "reachable"
+    assert result["http_status"] == 200
+    assert "one-shot" in result["message"]
+    assert "secret" not in result["url"]
+
+
+@pytest.mark.parametrize("code", [302, 404, 405])
+def test_one_shot_head_failure_is_classified(code):
+    """A failed HEAD on a one-shot stream still reports its status."""
+    session = Session(NoBody(code))
+    result = probe(
+        "Current audio",
+        "https://streams.example.com/flow/session/queue/item/Echo.mp3",
+        "audio",
+        session,
+    )
+    assert [call[0] for call in session.calls] == ["HEAD"]
+    assert result["status"] == "failed"
+    assert result["http_status"] == code
+
+
+def test_one_shot_head_failover_retries_an_ambiguous_connection_error(monkeypatch):
+    """HEAD is repeatable, so failover can still try the next address."""
+    monkeypatch.setattr(
+        reachability,
+        "_resolved_addresses",
+        lambda _host: {
+            ipaddress.ip_address("8.8.8.8"),
+            ipaddress.ip_address("93.184.216.34"),
+        },
+    )
+    session = SequenceSession(requests.ConnectionError(), NoBody())
+    result = probe(
+        "Current audio",
+        "https://streams.example.com/flow/session/queue/item/Echo.mp3",
+        "audio",
+        session,
+    )
+    assert [call[0] for call in session.calls] == ["HEAD", "HEAD"]
+    assert result["status"] == "reachable"
+    assert [adapter.address for _prefix, adapter in session.mounts] == [
+        "8.8.8.8",
+        "93.184.216.34",
+    ]
+
+
+def test_non_one_shot_segment_name_still_gets_byte_verification():
+    """Only exact MA stream path segments switch to HEAD."""
+    session = Session(Response())
+    result = probe(
+        "Current audio",
+        "https://streams.example.com/music/my-flow-file/track.mp3",
+        "audio",
+        session,
+    )
+    assert session.calls[0][0] == "GET"
+    assert session.calls[0][2]["headers"] == {"Range": "bytes=0-4095"}
+    assert result["status"] == "reachable"
+    assert "bytes of audio/mpeg" in result["message"]
+
+
+def test_status_urls_probes_the_active_flow_stream_with_head(client, monkeypatch):
+    """The add-on status poller never GETs a live /flow/ stream URL."""
+    from app import app
+    from test_skill_deployment import AUTH
+
+    calls = []
+
+    class RecordingSession(Session):
+        def __init__(self):
+            super().__init__(None)
+            calls.append(self)
+
+        def request(self, method, url, **kwargs):
+            if url.endswith("/health"):
+                self.response = Response()
+            elif url.endswith("/test-audio.mp3"):
+                self.response = Response(headers={"Content-Type": "audio/mpeg"})
+            else:
+                self.response = NoBody()
+            return super().request(method, url, **kwargs)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+    monkeypatch.setenv("MA_HOSTNAME", "https://streams.example.com")
+    set_ma(
+        {
+            "streamUrl": "http://ma.local:8097/flow/session/queue/item/Echo.mp3",
+            "playerId": "Echo",
+        }
+    )
+    monkeypatch.setattr(reachability.requests, "Session", RecordingSession)
+    app.extensions["reachability"] = Reachability()
+    assert client.get("/status/urls", headers=AUTH).status_code == 200
+    app.extensions["reachability"].thread.join(2)
+    response = client.get("/status/urls", headers=AUTH)
+    assert response.status_code == 200
+    audio = response.json["checks"][-1]
+    assert audio["label"] == "Current audio"
+    assert audio["status"] == "reachable"
+    assert audio["http_status"] == 200
+    flow_calls = [
+        call for session in calls for call in session.calls if "/flow/" in call[1]
+    ]
+    assert len(flow_calls) == 1
+    assert flow_calls[0][0] == "HEAD"
+    assert "headers" not in flow_calls[0][2]
 
 
 def test_public_addresses_reads_doh_answers_and_falls_back(monkeypatch):
@@ -2014,7 +2162,7 @@ def test_body_read_failure_leaves_no_http_status_behind(kind):
 
     result = probe(
         "Check",
-        "https://streams.example.com/flow/track.mp3",
+        "https://streams.example.com/music/track.mp3",
         kind,
         Session(BrokenBody()),
     )
