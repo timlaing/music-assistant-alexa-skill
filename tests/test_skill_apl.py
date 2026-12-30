@@ -84,6 +84,83 @@ def test_get_metadata_uses_request_snapshot():
     assert apl._get_metadata()["primaryText"] == "Snap"
 
 
+def test_get_metadata_rewrites_flac_and_quotes_urls():
+    from skill import data
+
+    data._request_info.set(
+        {
+            "audioSources": "https://streams.example.com/flow/Bob's Room/song.FLAC?token=1",
+            "coverImageSource": "https://cdn.example.com/Bob's cover.jpg",
+            "backgroundImageSource": "https://cdn.example.com/my cover.jpg",
+            "primaryText": "Song",
+        }
+    )
+    metadata = apl._get_metadata()
+    assert metadata["audioSources"] == (
+        "https://streams.example.com/flow/Bob%27s%20Room/song.mp3?token=1"
+    )
+    assert metadata["coverImageSource"] == (
+        "https://cdn.example.com/Bob%27s%20cover.jpg"
+    )
+    assert metadata["backgroundImageSource"] == (
+        "https://cdn.example.com/my%20cover.jpg"
+    )
+    # Already-encoded URLs are not double-encoded.
+    data._request_info.set(
+        {
+            "audioSources": "https://streams.example.com/flow/Bob%27s%20Room/song.mp3",
+            "coverImageSource": "https://cdn.example.com/cover%20art.jpg",
+        }
+    )
+    metadata = apl._get_metadata()
+    assert metadata["audioSources"] == (
+        "https://streams.example.com/flow/Bob%27s%20Room/song.mp3"
+    )
+    assert metadata["coverImageSource"] == "https://cdn.example.com/cover%20art.jpg"
+
+
+def test_add_apl_uses_normalized_stream_and_artwork_urls():
+    from skill import data
+
+    data._request_info.set(
+        {
+            "audioSources": "https://streams.example.com/flow/Bob's Room/song.flac",
+            "coverImageSource": "https://cdn.example.com/Bob's cover.jpg",
+            "backgroundImageSource": "https://cdn.example.com/Bob's cover.jpg",
+            "primaryText": "Song",
+        }
+    )
+    builder = ResponseFactory()
+    apl.add_apl(builder)
+    item = _directive(builder).document["mainTemplate"]["items"][0]
+    assert item["audioSources"] == (
+        "https://streams.example.com/flow/Bob%27s%20Room/song.mp3"
+    )
+    assert item["coverImageSource"] == "https://cdn.example.com/Bob%27s%20cover.jpg"
+    assert (
+        item["backgroundImageSource"] == "https://cdn.example.com/Bob%27s%20cover.jpg"
+    )
+
+
+def test_data_metadata_rewrites_and_quotes_urls():
+    from skill import data
+
+    metadata = data._metadata(
+        {
+            "streamUrl": "https://streams.example.com/flow/Bob's Room/song.flac?token=1",
+            "imageUrl": "https://cdn.example.com/Bob's cover.jpg",
+            "title": "Song",
+        }
+    )
+    assert metadata["audioSources"] == (
+        "https://streams.example.com/flow/Bob%27s%20Room/song.mp3?token=1"
+    )
+    assert metadata["coverImageSource"] == "https://cdn.example.com/Bob%27s%20cover.jpg"
+    assert metadata["backgroundImageSource"] == (
+        "https://cdn.example.com/Bob%27s%20cover.jpg"
+    )
+
+
 def test_apl_background_softens_artwork_for_text_contrast():
     shared_store.set_ma(
         {

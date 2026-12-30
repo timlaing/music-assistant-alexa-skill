@@ -2,7 +2,7 @@
 import logging
 import math
 import threading
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 import requests
 from app_settings import get_setting
@@ -22,6 +22,8 @@ from ask_sdk_model.interfaces.audioplayer import (
     Stream,
 )
 from ask_sdk_model.interfaces.display import Image, ImageInstance
+
+from public_urls import quote_url, rewrite_stream_url
 
 from . import data
 from .apl import add_apl
@@ -93,19 +95,21 @@ def _normalize_artwork_url(url):
     try:
         hostname = get_ma_hostname(raise_on_http_scheme=False)
         if not hostname:
-            return url
+            return quote_url(url)
         from public_urls import normalize_artwork_url
 
-        return normalize_artwork_url(
-            url,
-            hostname,
-            ma_api_url=get_setting("MA_API_URL", ""),
-            ma_artwork_origin=get_setting("MA_ARTWORK_ORIGIN", ""),
-            stream_url=data.get_info().get("audioSources", ""),
+        return quote_url(
+            normalize_artwork_url(
+                url,
+                hostname,
+                ma_api_url=get_setting("MA_API_URL", ""),
+                ma_artwork_origin=get_setting("MA_ARTWORK_ORIGIN", ""),
+                stream_url=data.get_info().get("audioSources", ""),
+            )
         )
     except Exception:
         pass
-    return url
+    return quote_url(url)
 
 
 def _now_playing_metadata():
@@ -239,7 +243,7 @@ def _validated_stream_url(url, response_builder, validate=True):
         ).set_should_end_session(True)
         return None, response_builder.response
 
-    url = replace_ip_in_url(url, hostname)
+    url = rewrite_stream_url(replace_ip_in_url(url, hostname))
 
     if skip_url_validation():
         logging.info("Stream URL (validation skipped via SKIP_URL_VALIDATION): %s", url)
@@ -312,7 +316,7 @@ def play_later(url, response_builder, expected_previous_token=None):
         logging.error("MA_HOSTNAME is not set; cannot enqueue next stream.")
         return response_builder.response
 
-    url = replace_ip_in_url(url, hostname)
+    url = rewrite_stream_url(replace_ip_in_url(url, hostname))
 
     if not expected_previous_token:
         logging.warning(
@@ -363,7 +367,7 @@ def _playback_identity(url):
     """Normalized stream path plus query, so changed tokens mean a new playback."""
     import shared_store
 
-    return (shared_store.stream_key(url), urlsplit(url or "").query)
+    return (shared_store.stream_key(url), unquote(urlsplit(url or "").query))
 
 
 def _paused_offset_ms(player_id):

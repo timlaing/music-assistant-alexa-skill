@@ -170,3 +170,18 @@ def test_button_pause_cancels_a_start_pending_after_an_answer(playing):
     ticket = playback_requests.begin("Echo Dot 1")
     invoke(event("PlaybackController.PauseCommandIssued"))
     assert not playback_requests.current(ticket)
+
+
+def test_stream_key_canonicalizes_encoded_query():
+    from skill import echo_position
+
+    assert echo_position._stream_key(
+        "https://streams.example.com/music/song.mp3?token=a%2Cb", include_query=True
+    ) == echo_position._stream_key(
+        "https://streams.example.com/music/song.mp3?token=a,b", include_query=True
+    )
+    assert echo_position._stream_key(
+        "https://streams.example.com/music/song.mp3?token=a%2Cb", include_query=True
+    ) != echo_position._stream_key(
+        "https://streams.example.com/music/song.mp3?token=a%2Cd", include_query=True
+    )

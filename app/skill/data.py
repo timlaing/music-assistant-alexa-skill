@@ -2,7 +2,6 @@
 import gettext
 import math
 import os
-import re
 import sys
 import time
 from contextvars import ContextVar
@@ -16,6 +15,7 @@ if _app_src not in sys.path:
 # shared_store lives beside this package, so the sys.path insert above must
 # run first (E402 is deliberate here).
 import shared_store  # noqa: E402
+from public_urls import quote_url, rewrite_stream_url  # noqa: E402
 
 _ = gettext.gettext
 
@@ -103,8 +103,8 @@ def _metadata(payload):
     secondary = " - ".join(
         str(value) for value in (payload.get("artist"), payload.get("album")) if value
     )
-    image = payload.get("imageUrl") or ""
-    url = re.sub(r"(?i)\.flac(?=$|\?)", ".mp3", payload.get("streamUrl") or "")
+    image = quote_url(payload.get("imageUrl") or "")
+    url = rewrite_stream_url(payload.get("streamUrl") or "")
     # AlexaSlider and the Video component both work in milliseconds.
     duration = _milliseconds(payload.get("durationMs"))
     elapsed_sample = _elapsed_ms(payload.get("elapsedMs"))

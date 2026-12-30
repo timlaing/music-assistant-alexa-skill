@@ -89,8 +89,11 @@ def _stream_key(url, include_query=False):
     parsed = urlsplit(url or "")
     path = unquote(parsed.path)
     base = path.rsplit(".", 1)[0] if path else ""
+    # Canonicalise percent-escapes in the query so a raw and an already-encoded
+    # token (e.g. "a,b" vs "a%2Cb") identify the same playback.
+    query = unquote(parsed.query)
     if include_query:
-        return f"{base}?{parsed.query}" if parsed.query else base
+        return f"{base}?{query}" if query else base
     return base
 
 

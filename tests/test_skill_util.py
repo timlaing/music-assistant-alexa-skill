@@ -68,6 +68,56 @@ def test_replace_ip_in_url_delegates_to_rewrite():
     )
 
 
+def test_play_rewrites_flac_and_quotes_after_replace_ip_in_url(monkeypatch):
+    monkeypatch.setenv("MA_HOSTNAME", "https://streams.example.com/music")
+    monkeypatch.setenv("SKIP_URL_VALIDATION", "true")
+    response = util.play(
+        "http://192.168.1.5:8095/flow/Bob's Room/t1/Bob's Room.flac?token=1",
+        0,
+        None,
+        _builder(),
+    )
+    expected = (
+        "https://streams.example.com/music/flow/Bob%27s%20Room/t1/Bob%27s%20Room.mp3"
+        "?token=1"
+    )
+    stream = _as_dict(response)["directives"][0]["audio_item"]["stream"]
+    assert stream["url"] == expected
+    assert stream["token"] == expected
+
+
+def test_play_later_rewrites_flac_and_quotes(monkeypatch):
+    monkeypatch.setenv("MA_HOSTNAME", "https://streams.example.com/music")
+    response = util.play_later(
+        "http://192.168.1.5:8095/flow/Bob's Room/t2/Bob's Room.FLAC",
+        _builder(),
+        expected_previous_token="https://streams.example.com/music/current.mp3",
+    )
+    stream = _as_dict(response)["directives"][0]["audio_item"]["stream"]
+    assert stream["url"] == (
+        "https://streams.example.com/music/flow/Bob%27s%20Room/t2/Bob%27s%20Room.mp3"
+    )
+
+
+def test_normalize_artwork_url_quotes_unsafe_characters(monkeypatch):
+    monkeypatch.delenv("MA_HOSTNAME", raising=False)
+    assert (
+        util._normalize_artwork_url("https://cdn.example.com/Bob's cover.jpg")
+        == "https://cdn.example.com/Bob%27s%20cover.jpg"
+    )
+
+
+def test_playback_identity_canonicalizes_encoded_query():
+    assert util._playback_identity(
+        "https://streams.example.com/music/song.mp3?token=a%2Cb"
+    ) == util._playback_identity("https://streams.example.com/music/song.mp3?token=a,b")
+    assert util._playback_identity(
+        "https://streams.example.com/music/song.mp3?token=a%2Cb"
+    ) != util._playback_identity(
+        "https://streams.example.com/music/song.mp3?token=a%2Cd"
+    )
+
+
 def test_audio_data_returns_snapshot_and_swallows_errors(monkeypatch):
     import shared_store
 

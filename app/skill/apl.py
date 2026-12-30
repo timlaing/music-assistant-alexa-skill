@@ -9,10 +9,12 @@ from ask_sdk_model.interfaces.alexa.presentation.apl import RenderDocumentDirect
 
 from . import data
 
-# Ensure /app/src is on the Python path so shared_store can be imported
+# Ensure /app/src is on the Python path so shared modules can be imported
 _app_src = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _app_src not in sys.path:
     sys.path.insert(0, _app_src)
+
+from public_urls import quote_url, rewrite_stream_url  # noqa: E402
 
 
 def _load_apl_template():
@@ -117,5 +119,17 @@ def add_apl(response_builder, start_paused=False, paused_offset_ms=None):
 
 
 def _get_metadata():
-    """Use the same request snapshot as AudioPlayer playback."""
-    return data.get_info()
+    """Use the same request snapshot as AudioPlayer playback.
+
+    Normalize stream and artwork URLs here too, so APL rendering stays
+    consistent even when the snapshot was supplied without going through
+    ``data._metadata()`` (upstream PR #98).
+    """
+    metadata = dict(data.get_info())
+    for key in ("audioSources", "coverImageSource", "backgroundImageSource"):
+        value = metadata.get(key)
+        if isinstance(value, str) and value:
+            metadata[key] = (
+                rewrite_stream_url(value) if key == "audioSources" else quote_url(value)
+            )
+    return metadata

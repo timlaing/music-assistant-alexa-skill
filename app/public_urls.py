@@ -1,10 +1,15 @@
 """Public HTTPS URL normalization shared by stream and artwork handling."""
 
+import re
 from urllib.parse import quote, urlsplit, urlunsplit
 
 # Percent-encoding safe set shared by published paths; keeping "%" safe makes
 # encoding idempotent for paths that are already percent-encoded.
 _PATH_SAFE = "/:%@!$&'()*+,;=-._~"
+# Safe set for stream/artwork URLs passed to Alexa (upstream PR #98): keeps
+# "%" safe so already-encoded URLs are not double-encoded, while encoding
+# spaces and apostrophes in player/item names.
+_URL_SAFE = ":/%?=&"
 
 # Paths Music Assistant uses for its own audio streams and image proxy.
 MA_STREAM_PREFIXES = (
@@ -44,6 +49,37 @@ def public_base(value):
 def _encoded_path(path):
     """Return a path in the same percent-encoded form as a published URL."""
     return quote(path, safe=_PATH_SAFE)
+
+
+def quote_url(url):
+    """Percent-encode a stream/artwork URL without double-encoding escapes.
+
+    Parse and reassemble the URL so the authority (including IPv6 literals),
+    the fragment separator and any existing percent-escapes are preserved
+    instead of being encoded as ordinary path characters.
+    """
+    if not isinstance(url, str) or not url:
+        return url
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return quote(url, safe=_URL_SAFE)
+    return urlunsplit(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            quote(parsed.path, safe=_URL_SAFE),
+            quote(parsed.query, safe=_URL_SAFE),
+            quote(parsed.fragment, safe=_URL_SAFE),
+        )
+    )
+
+
+def rewrite_stream_url(url):
+    """Rewrite MA's ``.flac`` stream URLs to Alexa-playable ``.mp3`` and quote."""
+    if not isinstance(url, str) or not url:
+        return url
+    return quote_url(re.sub(r"(?i)\.flac(?=$|\?)", ".mp3", url))
 
 
 def rewrite_url(url, base):
