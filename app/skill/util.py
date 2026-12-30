@@ -76,7 +76,8 @@ def replace_ip_in_url(url, hostname):
     return rewrite_url(url, hostname)
 
 
-def audio_data(request=None, device_id=None, prefer_latest=False):  # NOSONAR
+def audio_data(request=None, device_id=None, prefer_latest=False):
+    del request  # upstream PR #98 signature; device routing uses device_id.
     try:
         result = data.get_latest(device_id=device_id, prefer_latest=prefer_latest)
         if isinstance(result, dict) and isinstance(result.get("info"), dict):

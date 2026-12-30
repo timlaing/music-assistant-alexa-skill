@@ -219,5 +219,6 @@ def get_latest(device_id=None, prefer_latest=False, track_changes=False):
     with _meta_lock:
         prev_sig = _device_meta_sig.get(sig_key)
         changed = (prev_sig != sig) if track_changes else True
-        _device_meta_sig[sig_key] = sig
+        if info.get("audioSources"):
+            _device_meta_sig[sig_key] = sig
     return {"changed": changed, "info": dict(info), "playerKey": player_key}

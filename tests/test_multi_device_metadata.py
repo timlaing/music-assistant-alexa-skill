@@ -33,6 +33,9 @@ def test_extract_player_key():
         )
         == "Living Room Echo"
     )
+    assert (
+        shared_store.extract_player_key("http://ma.local:8097/stream/new-shape") is None
+    )
     assert shared_store.extract_player_key("") is None
     assert shared_store.extract_player_key(None) is None
 
@@ -141,3 +144,25 @@ def test_play_command_binds_device_player(client):
     invoke(event("PlaybackController.PlayCommandIssued", device="echo-dot"))
     assert shared_store.get_device_player("echo-dot") == "Kitchen show"
     assert "Track One" in json.dumps(data.get_info())
+
+
+def test_failed_play_does_not_bind_device_player(client, monkeypatch):
+    monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
+    from skill import util
+
+    monkeypatch.setattr(util, "validate_stream_url", lambda url: False)
+    push(client, streamUrl=KITCHEN, title="Track One")
+    response = invoke(event("IntentRequest", device="echo-dot", intent="PlayAudio"))
+    assert "directives" not in response
+    assert shared_store.get_device_player("echo-dot") is None
+
+    command = invoke(event("PlaybackController.PlayCommandIssued", device="echo-dot"))
+    assert "directives" not in command
+    assert shared_store.get_device_player("echo-dot") is None
+
+
+def test_empty_snapshot_does_not_record_signature():
+    empty = data.get_latest(device_id="echo-empty", track_changes=True)
+    assert empty["changed"] is True
+    assert empty["info"]["audioSources"] == ""
+    assert "echo-empty" not in data._device_meta_sig

@@ -131,6 +131,7 @@ def _get_stream_url(request, device_id=None, prefer_latest=False):
 
     Handles multiple shapes returned by util.audio_data and never raises.
     """
+    del request  # retained for callers; device context is passed via device_id.
     try:
         audio = util.audio_data(device_id=device_id, prefer_latest=prefer_latest)
     except Exception:
@@ -151,6 +152,15 @@ def _get_stream_url(request, device_id=None, prefer_latest=False):
     if url == "":
         url = None
     return url, audio
+
+
+def _play_succeeded(response):
+    """True when util.play added a Play or APL RenderDocument directive."""
+    return any(
+        getattr(directive, "object_type", None)
+        in ("AudioPlayer.Play", "Alexa.Presentation.APL.RenderDocument")
+        for directive in (getattr(response, "directives", None) or [])
+    )
 
 
 # ######################### INTENT HANDLERS #########################
@@ -272,9 +282,7 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
                 # validate=True: play()'s validation speaks the usual
                 # reachability error instead of silently serving a 404 URL.
 
-        shared_store.bind_device_player(device_id, shared_store.extract_player_key(url))
-
-        return util.play(
+        response = util.play(
             url=url,
             offset=0,
             text=data.WELCOME_MSG,
@@ -283,6 +291,11 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
             validate=validate,
             device_id=device_id,
         )
+        if _play_succeeded(response):
+            shared_store.bind_device_player(
+                device_id, shared_store.extract_player_key(url)
+            )
+        return response
 
 
 class HelpIntentHandler(AbstractRequestHandler):
@@ -1025,9 +1038,7 @@ class PlayCommandHandler(AbstractRequestHandler):
             ).set_should_end_session(True)
             return handler_input.response_builder.response
 
-        shared_store.bind_device_player(device_id, shared_store.extract_player_key(url))
-
-        return util.play(
+        response = util.play(
             url=url,
             offset=0,
             text=None,
@@ -1035,6 +1046,11 @@ class PlayCommandHandler(AbstractRequestHandler):
             supports_apl=_supports_apl(handler_input),
             device_id=device_id,
         )
+        if _play_succeeded(response):
+            shared_store.bind_device_player(
+                device_id, shared_store.extract_player_key(url)
+            )
+        return response
 
 
 class NextOrPreviousCommandHandler(AbstractRequestHandler):

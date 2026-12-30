@@ -27,7 +27,10 @@ def extract_player_key(stream_url):
         parts = [part for part in urlsplit(stream_url).path.split("/") if part]
         if not parts:
             return None
-        return _EXT_RE.sub("", unquote(parts[-1]).strip()).strip() or None
+        candidate = unquote(parts[-1]).strip()
+        if not _EXT_RE.search(candidate):
+            return None
+        return _EXT_RE.sub("", candidate).strip() or None
     except (TypeError, ValueError):
         return None
 
