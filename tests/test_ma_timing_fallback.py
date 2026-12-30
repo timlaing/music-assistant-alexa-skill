@@ -109,7 +109,8 @@ def test_fetch_player_timing_resolves_name_and_extracts_bounded_track(
     assert overlay["timestamp"] == pytest.approx(time.time(), abs=2)
 
     calls = [c.args[0] for c in client.send_command.call_args_list]
-    assert "players/get" in calls and "player_queues/get" in calls
+    assert "players/get" in calls
+    assert "player_queues/get" in calls
     for call in client.send_command.call_args_list:
         if call.args[0] == "players/get":
             assert call.kwargs == {"player_id": "ma-echo-1"}
