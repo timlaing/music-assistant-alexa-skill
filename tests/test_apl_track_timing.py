@@ -427,6 +427,10 @@ def test_push_without_timing_uses_ma_control_fallback(client, monkeypatch):
     assert response.status_code == 200
     lookup.assert_called_once()
     assert lookup.call_args.args[1] == "pl0d5d542c029f"
+    assert lookup.call_args.kwargs == {
+        "expected_title": "Sinful!",
+        "expected_queue_item_id": None,
+    }
     snapshot = shared_store.get_player_snapshot("pl0d5d542c029f")
     assert snapshot["durationMs"] == 350133
     assert snapshot["elapsedMs"] == 12000

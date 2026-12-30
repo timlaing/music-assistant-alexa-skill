@@ -21,7 +21,7 @@ import logging
 import math
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import aiohttp
 from music_assistant_client import MusicAssistantClient
@@ -308,27 +308,30 @@ def _stream_queue_identity(stream_url):
     MA builds queue stream URLs as
     ``/{flow|single}/{session_id}/{queue_id}/{queue_item_id}/{player}.{fmt}``
     or ``/single/{session_id}/{queue_id}/pos/{queue_index}/{player}.{fmt}``.
-    Returns (None, None) when no item identity can be read from the URL.
+    Structural segments are matched case-insensitively; identifier segments keep
+    their case and are percent-unquoted for equality checks. Returns
+    (None, None) when no item identity can be read from the URL.
     """
     parts = [
-        part for part in urlsplit(stream_url or "").path.lower().split("/") if part
+        unquote(part) for part in urlsplit(stream_url or "").path.split("/") if part
     ]
     mode = next(
-        (i for i, part in enumerate(parts) if part in _QUEUE_STREAM_SEGMENTS), None
+        (i for i, part in enumerate(parts) if part.lower() in _QUEUE_STREAM_SEGMENTS),
+        None,
     )
     if mode is None or len(parts) < mode + 5:
         return None, None
     queue_id = parts[mode + 2]
     item = parts[mode + 3]
-    if item == "pos":
+    if item.lower() == "pos":
         if len(parts) < mode + 6 or not parts[mode + 4].isdigit():
             return queue_id, None
         return queue_id, ("pos", int(parts[mode + 4]))
     return queue_id, ("item", item)
 
 
-def _matches_stream(queue, identity):
-    """True when MA's active queue still names the item in the pushed URL."""
+def _matches_url_item(queue, identity):
+    """True when the active queue still names the item in the pushed stream URL."""
     queue_id, item = identity
     if item is None or queue is None:
         return False
@@ -339,6 +342,26 @@ def _matches_stream(queue, identity):
     if queue_id and getattr(queue, "queue_id", None) not in (None, queue_id):
         return False
     return getattr(queue, "current_index", None) == value
+
+
+def _matches_pushed_track(queue, media, expected):
+    """True when MA's current state matches the track metadata in the push.
+
+    A flow stream URL names the item that started the session, so later tracks
+    pushed through on_player_media_updated reuse that URL. Comparing pushed
+    metadata (or an explicit queueItemId) lets those later tracks get timing
+    while still rejecting a genuinely stale push after playback advanced.
+    """
+    title, queue_item_id = expected
+    if queue_item_id:
+        current = getattr(queue, "current_item", None)
+        item_id = getattr(current, "queue_item_id", None) or media.get("queue_item_id")
+        return item_id == queue_item_id
+    if title:
+        media_title = media.get("title")
+        if isinstance(media_title, str) and media_title:
+            return media_title.casefold() == title.casefold()
+    return None
 
 
 def _extract_track_timing(queue, media):
@@ -372,7 +395,15 @@ def _extract_track_timing(queue, media):
     return timing
 
 
-async def _fetch_stream_track_timing(server_url, token, player_id, identity):
+def _track_matches(queue, media, identity, expected):
+    """True when MA's live state still describes the track named by the push."""
+    pushed_match = _matches_pushed_track(queue, media, expected)
+    if pushed_match is not None:
+        return pushed_match
+    return _matches_url_item(queue, identity)
+
+
+async def _fetch_stream_track_timing(server_url, token, player_id, identity, expected):
     async with (
         asyncio.timeout(TIMING_QUERY_TIMEOUT_SECONDS),
         aiohttp.ClientSession() as session,
@@ -383,21 +414,25 @@ async def _fetch_stream_track_timing(server_url, token, player_id, identity):
         if player_info is None or not player_info.get("player_id"):
             return {}
         queue = await client.player_queues.get_active_queue(player_info["player_id"])
-        # MA pushes can arrive while playback advances; only apply live queue
-        # timing when the active queue still names the item in the pushed URL.
-        if identity[1] is not None and not _matches_stream(queue, identity):
-            return {}
         raw_media = player_info.get("current_media")
         media = raw_media if isinstance(raw_media, dict) else {}
+        # MA reuses a flow stream URL for later tracks; verify against pushed
+        # track metadata first, falling back to the URL's start item.
+        if (identity[1] is not None or any(expected)) and not _track_matches(
+            queue, media, identity, expected
+        ):
+            return {}
         return _extract_track_timing(queue, media)
 
 
-def get_stream_track_timing(stream_url, player_id):
+def get_stream_track_timing(
+    stream_url, player_id, expected_title=None, expected_queue_item_id=None
+):
     """Read current track timing from MA's control API for a queue stream push.
 
     Best-effort and read-only: returns {} when MA's control API is unconfigured,
     the URL is not a queue stream, no player matches, the active queue has
-    moved past the pushed item, or the query fails. Never raises and never logs
+    moved past the pushed track, or the query fails. Never raises and never logs
     credentials or server URLs.
     """
     if not isinstance(player_id, str) or not player_id.strip():
@@ -419,8 +454,9 @@ def get_stream_track_timing(stream_url, player_id):
         # Successful lookups are deliberately not cached: a flow URL stays the
         # same while MA pulls later queue items, so a cached duration would go
         # stale on the next track within the same flow session.
+        expected = (expected_title, expected_queue_item_id)
         return asyncio.run(
-            _fetch_stream_track_timing(server_url, token, player_id, identity)
+            _fetch_stream_track_timing(server_url, token, player_id, identity, expected)
         )
     except Exception as exc:
         with _timing_failure_lock:

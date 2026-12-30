@@ -64,15 +64,26 @@ def media_flags(payload):
     return flags
 
 
-def complete_timing(stream_url, player_id, timing):
+def complete_timing(stream_url, player_id, timing, payload=None):
     """Fill missing timing hints from MA's control API (issue #202).
 
-    Never overwrites values MA already pushed; degrades to the original
-    ``timing`` dict when the push lacks durationMs and MA cannot be queried.
+    Never overwrites values MA already pushed; passes the pushed track identity
+    so flow-stream URL reuse can be distinguished from a genuinely stale push.
+    Degrades to the original ``timing`` dict when MA cannot be queried.
     """
     enriched = {**timing}
     if not enriched.get("durationMs"):
-        fallback = ma_control.get_stream_track_timing(stream_url, player_id)
+        payload = payload or {}
+        title = payload.get("title")
+        queue_item_id = payload.get("queueItemId")
+        fallback = ma_control.get_stream_track_timing(
+            stream_url,
+            player_id,
+            expected_title=title if isinstance(title, str) and title.strip() else None,
+            expected_queue_item_id=queue_item_id
+            if isinstance(queue_item_id, str) and queue_item_id
+            else None,
+        )
         for key, value in fallback.items():
             enriched.setdefault(key, value)
     return enriched
@@ -117,6 +128,7 @@ def push_url():
         stream_url,
         player_id or shared_store.player_from_stream(stream_url),
         track_timing(payload),
+        payload,
     )
     version = shared_store.set_ma(
         {
