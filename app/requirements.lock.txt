@@ -913,7 +913,7 @@ markupsafe==3.0.4 \
 mashumaro==3.23 \
     --hash=sha256:a671279ce93119d41c54adcd767753ae68adb32b9473de2f9d5d1720d2376231 \
     --hash=sha256:ed69d5bc548c76efbb5286cc0e541a6b8796e621385f986e25b750364011abf5
-    # via music-assistant-client
+    # via music-assistant-models
 meteorjson==3.13.0 \
     --hash=sha256:05126ca8ba5054cdcdaa86d63e6f09713c45b8259f89496a0d1f43a55fb07c7f \
     --hash=sha256:060c6f30fbd96e9413ff34a5320c3074b50e8624c4e5521c01f02579773c0eaf \
@@ -984,7 +984,7 @@ meteorjson==3.13.0 \
 meteorjson-orjson==0.1.0 \
     --hash=sha256:a6fb3a285d6a8388b5aaf9de3ff721acedcb3b195a98c9767f4ede9998e6db40 \
     --hash=sha256:b43973a9496bf1c36de33bd3a065e1031f2fc6e3c6779024d774e8c3ba02a652
-    # via music-assistant-models
+    # via meteorjson
 multidict==7.1.0 \
     --hash=sha256:0179698c3c913eb64f32397083747fad20ed0f0a2b7469a08cd1a8a95d14d90e \
     --hash=sha256:034b0dc1b7fb8279599c5d8563f86abb4d2454735b06544ecab23c54572ad2bd \
@@ -1167,7 +1167,7 @@ music-assistant-client==1.6.0 \
 music-assistant-models==1.1.214 \
     --hash=sha256:2bbfa4b27a3cb35e86122d45c586a5399d55ee18bca0fbf9e45ea581117307d6 \
     --hash=sha256:914f09e325e20c950716a161808e48ff7d563c567f8d0576329b5ee2282448ab
-    # via meteorjson
+    # via music-assistant-client
 oscrypto==1.3.0 \
     --hash=sha256:2b2f1d2d42ec152ca90ccb5682f3e051fb55986e1b170ebde472b133713e7085 \
     --hash=sha256:6f5fef59cb5b3708321db7cca56aed8ad7e662853351e7991fcf60ec606d47a4
