@@ -41,6 +41,7 @@ DEVICE_NOT_MAPPED_MSG = _(
 MA_COMMAND_FAILED_MSG = _("Sorry, I could not reach Music Assistant to skip the track.")
 
 _request_info = ContextVar("playback_metadata", default=None)
+_request_payload = ContextVar("playback_payload", default=None)
 _request_player_key = ContextVar("playback_player_key", default=None)
 
 # Per-device metadata signatures so APL refresh only emits ExecuteCommands
@@ -152,15 +153,25 @@ def _metadata(payload):
     # the APL screen watches to re-anchor its clock on fresh pushes. The
     # /alexa/push-url path (set_alexa) has no version, so its stamp stays 0.
     version = payload.get("version")
+    stamp = payload.get("timingStamp")
+    if not isinstance(stamp, int) or isinstance(stamp, bool):
+        stamp = (
+            version if isinstance(version, int) and not isinstance(version, bool) else 0
+        )
     live_flag = payload.get("live")
     live_hint = live_flag if isinstance(live_flag, bool) else None
     media_type = payload.get("mediaType") or payload.get("media_type")
     explicit_live = _explicit_live(live_hint, media_type)
-    live_stream = _is_live_stream(
-        url,
-        duration,
-        live=live_hint,
-        media_type=media_type,
+    live_override = payload.get("liveStream")
+    live_stream = (
+        live_override
+        if isinstance(live_override, bool)
+        else _is_live_stream(
+            url,
+            duration,
+            live=live_hint,
+            media_type=media_type,
+        )
     )
     # Live radio has no seekable duration: even when MA reports a now-playing
     # song length, keep the indeterminate bar and play/pause-only controls.
@@ -196,6 +207,7 @@ def _metadata(payload):
 
 def select_stream(payload, player_key=None):
     """Pin one player's stream, metadata and snapshot key to this Alexa response."""
+    _request_payload.set(dict(payload) if isinstance(payload, dict) else None)
     _request_info.set(_metadata(payload))
     _request_player_key.set(
         player_key
@@ -235,6 +247,53 @@ def _resolve_payload(device_id=None, prefer_latest=False):
     return shared_store.get_ma(), None
 
 
+def _needs_ma_timing(payload):
+    """True when a push left track timing or identity incomplete."""
+    if _milliseconds(payload.get("durationMs")) <= 0:
+        return True
+    if _elapsed_ms(payload.get("elapsedMs")) is None:
+        return True
+    queue_item_id = payload.get("queueItemId")
+    return not (isinstance(queue_item_id, str) and queue_item_id)
+
+
+def _with_ma_timing(payload, device_id=None, player_key=None):
+    """Backfill missing push timing from MA's control API (issue #204).
+
+    Providers such as ``alexa_devices`` push stream URLs and titles without
+    timing; when ``MA_API_URL``/``MA_API_TOKEN`` are configured we query MA for
+    the player's current track timing and bounded/live classification instead.
+    Any failure degrades to the push payload unchanged.
+    """
+    if not isinstance(payload, dict) or not payload.get("streamUrl"):
+        return payload
+    if not _needs_ma_timing(payload):
+        return payload
+
+    from . import device_mapping, ma_control
+
+    mapped_player = (
+        device_mapping.get_player_for_device(device_id) if device_id else None
+    )
+    stream_url = payload.get("streamUrl")
+    candidates = [
+        mapped_player,
+        payload.get("playerId"),
+        player_key,
+        shared_store.player_from_stream(stream_url),
+        shared_store.extract_player_key(stream_url),
+    ]
+    try:
+        overlay = ma_control.fetch_player_timing(candidates, stream_url=stream_url)
+    except Exception:
+        return payload
+    if not overlay:
+        return payload
+    merged = dict(payload)
+    merged.update(overlay)
+    return merged
+
+
 def begin_request(device_id=None, prefer_latest=False):
     """Pin this request's stream metadata (issues #33, #189).
 
@@ -254,17 +313,36 @@ def get_info():
     return dict(snapshot) if snapshot is not None else _metadata(shared_store.get_ma())
 
 
-def get_latest(device_id=None, prefer_latest=False, track_changes=False):
+def enrich_pinned_timing(device_id=None):
+    """Return this request's APL metadata backfilled from MA when incomplete.
+
+    Only called on APL render/refresh paths so non-APL intents (voice resume,
+    pause, etc.) never open extra WebSocket connections to Music Assistant.
+    """
+    raw = _request_payload.get()
+    if raw is None:
+        return get_info()
+    player_key = _request_player_key.get()
+    enriched = _with_ma_timing(raw, device_id=device_id, player_key=player_key)
+    if enriched is not raw:
+        select_stream(enriched, player_key)
+    return get_info()
+
+
+def get_latest(
+    device_id=None, prefer_latest=False, track_changes=False, enrich_timing=True
+):
     """Read this process directly; an empty store is normal before the first push.
 
     `device_id` scopes "latest" to the requesting Echo's own player so a
     refresh from one Echo never shows another player's stream (issue #33).
     `track_changes=True` compares this Echo's metadata signature with the last
     one seen, so APLUserEventHandler only emits ExecuteCommands on real changes
-    (issue #189).
+    (issue #189). `enrich_timing=False` skips the MA control-API timing fallback
+    for callers that only need the stream URL (issue #204).
     """
     payload = begin_request(device_id, prefer_latest=prefer_latest)
-    info = get_info()
+    info = enrich_pinned_timing(device_id) if enrich_timing else get_info()
     player_key = (
         _request_player_key.get()
         or (payload or {}).get("playerId")
@@ -277,6 +355,9 @@ def get_latest(device_id=None, prefer_latest=False, track_changes=False):
         info.get("primaryText"),
         info.get("secondaryText"),
         info.get("coverImageSource"),
+        info.get("durationMs"),
+        info.get("sliderType"),
+        info.get("queueItemId"),
     )
     sig_key = device_id or "_default"
     with _meta_lock:

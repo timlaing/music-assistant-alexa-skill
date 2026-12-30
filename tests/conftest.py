@@ -26,6 +26,7 @@ def isolated_state(monkeypatch, tmp_path):
     monkeypatch.setattr(playback_requests, "_generations", {})
     monkeypatch.setattr(playback_requests, "_write_locks", {})
     monkeypatch.setattr(ma_control, "_recent_ma_triggered", {})
+    monkeypatch.setattr(ma_control, "_timing_cache", {})
     playback_requests._ticket.set(None)
     monkeypatch.setattr(shared_store, "_ma", None)
     monkeypatch.setattr(shared_store, "_alexa", None)
@@ -60,9 +61,11 @@ def isolated_state(monkeypatch, tmp_path):
 
     app.extensions.pop("skill_deployment", None)
     data._request_info.set(None)
+    data._request_payload.set(None)
     data._request_player_key.set(None)
     yield
     data._request_info.set(None)
+    data._request_payload.set(None)
     data._request_player_key.set(None)
 
 

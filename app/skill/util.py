@@ -127,7 +127,9 @@ def audio_data(request=None, device_id=None, prefer_latest=False):
     del request  # upstream PR #98 signature; device routing uses device_id.
     try:
         if device_id is not None or prefer_latest:
-            result = data.get_latest(device_id=device_id, prefer_latest=prefer_latest)
+            result = data.get_latest(
+                device_id=device_id, prefer_latest=prefer_latest, enrich_timing=False
+            )
             if isinstance(result, dict) and isinstance(result.get("info"), dict):
                 return result["info"]
         # No device context: read the request's pinned snapshot without

@@ -108,7 +108,9 @@ def test_util_audio_data_forwards_device_and_prefer_latest(monkeypatch):
     assert (
         util.audio_data(device_id="echo-1", prefer_latest=True)["primaryText"] == "Song"
     )
-    assert calls == [{"device_id": "echo-1", "prefer_latest": True}]
+    assert calls == [
+        {"device_id": "echo-1", "prefer_latest": True, "enrich_timing": False}
+    ]
 
 
 def test_apl_refresh_emits_commands_only_on_changes(client, monkeypatch):

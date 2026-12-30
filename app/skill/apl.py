@@ -153,7 +153,7 @@ def _get_metadata(device_id=None):
     """
     if device_id and not data.has_pinned_stream():
         data.begin_request(device_id)
-    metadata = dict(data.get_info())
+    metadata = data.enrich_pinned_timing(device_id=device_id)
     for key in ("audioSources", "coverImageSource", "backgroundImageSource"):
         value = metadata.get(key)
         if isinstance(value, str) and value:
