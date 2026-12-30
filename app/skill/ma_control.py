@@ -47,6 +47,7 @@ from . import playback_requests
 
 logger = logging.getLogger(__name__)
 
+PLAYERS_ALL_COMMAND = "players/all"
 SUPPORTED_COMMANDS = (
     "next",
     "previous",
@@ -231,7 +232,7 @@ async def _fetch_players(server_url, token):
         aiohttp.ClientSession() as session,
         MusicAssistantClient(server_url, session, token=token) as client,
     ):
-        return await client.send_command("players/all")
+        return await client.send_command(PLAYERS_ALL_COMMAND)
 
 
 def list_ma_players():
@@ -418,7 +419,7 @@ async def _fetch_stream_track_timing(server_url, token, player_id, identity, exp
         aiohttp.ClientSession() as session,
         MusicAssistantClient(server_url, session, token=token) as client,
     ):
-        players = await client.send_command("players/all") or []
+        players = await client.send_command(PLAYERS_ALL_COMMAND) or []
         player_info = _find_player_info(players, player_id)
         if player_info is None or not player_info.get("player_id"):
             return {}
@@ -690,7 +691,7 @@ async def _safe_command(client, command, **kwargs):
 
 
 async def _lookup_player(client, candidates):
-    all_players = await _safe_command(client, "players/all")
+    all_players = await _safe_command(client, PLAYERS_ALL_COMMAND)
     resolved_id = _match_player_id(all_players, candidates)
     order = ([resolved_id] if resolved_id else []) + list(candidates)
     for player_id in order:
