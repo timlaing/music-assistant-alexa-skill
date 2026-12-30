@@ -47,9 +47,7 @@
   pre-commit hook).
 - `prek run --all-files` runs everything (hygiene hooks, ruff, prettier,
   the sensitive-data check); `prek install` wires the suite up as a git
-  hook. The repo-local `.githooks/pre-commit` (via
-  `git config core.hooksPath .githooks`) remains for the version bump and
-  sensitive-data check without the pre-commit framework.
+  hook.
 - CI also builds the image on PRs (`pull_request` path — build, no push, so
   the GHCR token is never exposed to PR code).
 

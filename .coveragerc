@@ -1,5 +1,5 @@
 # Coverage for the SonarQube-scanned sources: the app plus the repo
-# scripts (the release/build helpers are covered by
+# scripts (the build helpers are covered by
 # tests/test_release_scripts.py).
 [run]
 source =

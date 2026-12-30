@@ -1,4 +1,4 @@
-"""Tests for the release/build helper scripts in scripts/.
+"""Tests for the build helper scripts in scripts/.
 
 These scripts were previously omitted from coverage (see .coveragerc);
 they now carry tests so their lines count toward the SonarQube gate.
@@ -6,26 +6,15 @@ The top-level scripts are exercised in-process (runpy) so their lines
 are measured by coverage at all.
 """
 
-import importlib.util
 import json
 import runpy
 import sys
 from pathlib import Path
-from unittest import mock
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
-
-
-def _load(script_name):
-    spec = importlib.util.spec_from_file_location(
-        script_name, SCRIPTS / f"{script_name}.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _run_top_level(script_name, argv, monkeypatch, capsys):
@@ -41,88 +30,6 @@ def _run_top_level_exiting(script_name, argv, monkeypatch, capsys):
     with pytest.raises(SystemExit) as excinfo:
         runpy.run_path(str(SCRIPTS / script_name), run_name="__main__")
     return capsys.readouterr(), excinfo.value.code
-
-
-# --- bump_version ---------------------------------------------------------
-
-
-@pytest.fixture
-def bump(monkeypatch, tmp_path):
-    module = _load("bump_version")
-    version_file = tmp_path / "VERSION"
-    version_file.write_text("1.2.3\n", encoding="utf-8")
-    monkeypatch.setattr(module, "VERSION_FILE", version_file)
-    state = {"staged": []}
-    monkeypatch.setattr(
-        module,
-        "git_add",
-        lambda paths: state["staged"].append([str(p) for p in paths]),
-    )
-    module._state = state
-    return module
-
-
-def test_read_version_plain_and_code_fenced(bump):
-    assert bump.read_version() == "1.2.3"
-    bump.VERSION_FILE.write_text("```\n9.9.9\n```\n", encoding="utf-8")
-    assert bump.read_version() == "9.9.9"
-
-
-def test_bump_version_string_increments_patch():
-    assert _load("bump_version").bump_version_string("1.2.3") == "1.2.4"
-
-
-def test_bump_version_string_preserves_suffix():
-    module = _load("bump_version")
-    assert module.bump_version_string("0.0.2-beta") == "0.0.3-beta"
-    assert module.bump_version_string("1.0.0+build.7") == "1.0.1+build.7"
-
-
-@pytest.mark.parametrize("bad", ["garbage", "1.2", "v1.2.3", ""])
-def test_bump_version_string_rejects_bad_input(bump, bad):
-    with pytest.raises(SystemExit):
-        bump.bump_version_string(bad)
-
-
-def test_main_bumps_and_stages_for_app_change(bump, monkeypatch):
-    monkeypatch.setattr(bump, "get_staged_files", lambda: ["app/skill/x.py"])
-    assert bump.main() == 0
-    assert bump.VERSION_FILE.read_text(encoding="utf-8") == "1.2.4\n"
-    assert bump._state["staged"] == [[str(bump.VERSION_FILE)]]
-
-
-def test_main_skips_when_version_already_staged(bump, monkeypatch):
-    monkeypatch.setattr(bump, "get_staged_files", lambda: ["VERSION", "app/app.py"])
-    assert bump.main() == 0
-    assert bump.VERSION_FILE.read_text(encoding="utf-8") == "1.2.3\n"
-    assert bump._state["staged"] == []
-
-
-@pytest.mark.parametrize("staged", [["README.md"], [".gitignore"], ["docs/x.md"], []])
-def test_main_skips_without_image_related_changes(bump, monkeypatch, staged):
-    monkeypatch.setattr(bump, "get_staged_files", lambda: list(staged))
-    assert bump.main() == 0
-    assert bump.VERSION_FILE.read_text(encoding="utf-8") == "1.2.3\n"
-
-
-def test_main_errors_when_version_file_missing(bump, monkeypatch):
-    bump.VERSION_FILE.unlink()
-    monkeypatch.setattr(bump, "get_staged_files", lambda: ["app/app.py"])
-    with pytest.raises(SystemExit):
-        bump.main()
-
-
-def test_get_staged_files_returns_empty_when_git_fails(bump):
-    module = _load("bump_version")
-    with mock.patch.object(module.subprocess, "check_output", side_effect=OSError):
-        assert module.get_staged_files() == []
-
-
-def test_git_add_warns_when_git_fails(bump, capsys):
-    module = _load("bump_version")
-    with mock.patch.object(module.subprocess, "run", side_effect=OSError):
-        module.git_add(["VERSION"])
-    assert "git add failed" in capsys.readouterr().err
 
 
 # --- build_skill_manifest (top-level script) ------------------------------
