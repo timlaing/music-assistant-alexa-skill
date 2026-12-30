@@ -10,10 +10,13 @@
 
 ## Releasing (skill + image + add-on chain)
 
-1. Cuts go through release-drafter, which uses CalVer `YYYY.MM.N` (`MM` =
-   calendar month, `N` = sequential release number within that month, e.g.
-   `v2026.12.6`). Verify the resolved version bumps `N` from the latest tag
-   (`v2026.12.5` -> `v2026.12.6`); never roll `MM` on a `feat:` minor bump.
+1. Cuts go through release-drafter, but versions use CalVer `YYYY.MM.N`
+   (`MM` = calendar month, `N` = sequential release number within that month,
+   e.g. `v2026.12.6`). Set the target tag explicitly from the current year and
+   month: within the same month bump `N` from the latest tag (`v2026.12.5` ->
+   `v2026.12.6`), and on a month change roll `YYYY.MM` forward and reset `N` to
+   `1` (e.g. `v2027.01.1`) — do not rely on release-drafter's version
+   resolution.
    Release tag format is `vYYYY.MM.N` and the release name/title is the
    version without the `v` prefix (e.g. `2026.12.6`); publish as latest.
    Retarget and publish the draft with:
