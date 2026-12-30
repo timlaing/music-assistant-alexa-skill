@@ -1,8 +1,6 @@
-# Music Assistant Alexa Skill
+# Manual Setup Guide
 
-This project is an Alexa skill integration for controlling the Music Assistant server. It provides a Flask-based web service, Alexa skill handler, and API, with support for Docker deployment.
-
-For Home Assistant Supervisor, use the maintained [Music Assistant Alexa API add-on](https://github.com/timlaing/music-assistant-alexa-api) and the [README deployment guide](README.md#2-home-assistant-add-on). The steps below describe standalone Docker deployment and manual Alexa Console setup. The maintained add-on also provides guided setup through `/setup`. Screenshots illustrate the older Console flow; follow the current interaction-model import and interface instructions below.
+This guide covers standalone Docker deployment and manual Alexa Developer Console setup for the Music Assistant Alexa skill. For the recommended Home Assistant Supervisor deployment, see the [deployment guide](DEPLOYMENT.md#home-assistant-add-on); the maintained add-on also provides guided setup through `/setup`. Screenshots illustrate the older Console flow; follow the current interaction-model import and interface instructions below.
 
 ## How to Run
 
@@ -28,41 +26,41 @@ The easiest way to run the project is with Docker Compose. This will build and s
 7. Create a skill in the Alexa Developer Console (https://developer.amazon.com/alexa/console/ask) pointing to your public HTTPS endpoint
    - Click Create Skill and add "Music Assistant" as the Skill name and select your primary locale
 
-     ![Step 7.1 - Create Skill](assets/screenshots/step7-1.png)
+     ![Step 7.1 - Create Skill](../assets/screenshots/step7-1.png)
 
    - Select Music & Audio as the experience, Custom as the model, and "Provision your own" as the hosting service
 
-     ![Step 7.2.1 - Select Experience and Model](assets/screenshots/step7-2-1.png)
+     ![Step 7.2.1 - Select Experience and Model](../assets/screenshots/step7-2-1.png)
 
-     ![Step 7.2.2 - Select Hosting Service](assets/screenshots/step7-2-2.png)
+     ![Step 7.2.2 - Select Hosting Service](../assets/screenshots/step7-2-2.png)
 
    - Choose "Start from Scratch" as the template
 
-     ![Step 7.3 - Start from Scratch](assets/screenshots/step7-3.png)
+     ![Step 7.3 - Start from Scratch](../assets/screenshots/step7-3.png)
 
    - Click the Invocation Name field and type in "music assistant" and hit save
 
-     ![Step 7.4 - Invocation Name](assets/screenshots/step7-4.png)
+     ![Step 7.4 - Invocation Name](../assets/screenshots/step7-4.png)
 
    - Click the Endpoint field, change it to HTTPS, fill in your HTTPS endpoint in Default Region, select the wildcard certificate option, and hit save
 
-     ![Step 7.5 - Endpoint to HTTPS](assets/screenshots/step7-5.png)
+     ![Step 7.5 - Endpoint to HTTPS](../assets/screenshots/step7-5.png)
 
    - On the left side go to Interaction Model > Intents, add an Intent named PlayAudio with the Sample Utterances "play audio", "start", and "play", and hit save
 
-     ![Step 7.6 - Add PlayAudio Intent](assets/screenshots/step7-6.png)
+     ![Step 7.6 - Add PlayAudio Intent](../assets/screenshots/step7-6.png)
 
    - On the left side go to Interfaces and enable "Audio Player". Enable "Alexa Presentation Language" if you intend to opt into APL rendering (`ENABLE_APL=true`, or `enable_apl: true` in the maintained add-on). Then hit save.
 
-     ![Step 7.7 - Add Interfaces](assets/screenshots/step7-7.png)
+     ![Step 7.7 - Add Interfaces](../assets/screenshots/step7-7.png)
 
    - Navigate to the main page under "CUSTOM" on the left side and hit "Build skill"
 
-     ![Step 7.8 - Build](assets/screenshots/step7-8.png)
+     ![Step 7.8 - Build](../assets/screenshots/step7-8.png)
 
    - Navigate to the Test tab, change Off to Development
 
-     ![Step 7.9 - Activate](assets/screenshots/step7-9.png)
+     ![Step 7.9 - Activate](../assets/screenshots/step7-9.png)
 
 ## Basic Troubleshooting
 
