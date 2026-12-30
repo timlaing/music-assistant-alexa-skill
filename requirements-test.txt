@@ -1,4 +1,6 @@
--r app/requirements.txt
+# Test-only extras. App dependencies are installed from
+# app/requirements.lock.txt with --require-hashes --no-deps so upstream orjson
+# is excluded and meteorjson[orjson] handles orjson imports.
 gunicorn==26.2.0
 pytest==9.1.1
 pytest-cov==7.1.0

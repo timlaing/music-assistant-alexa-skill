@@ -6,7 +6,8 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV_DIR="$REPO_ROOT/venv"
-REQ_FILE="$REPO_ROOT/app/requirements.txt"
+LOCK_FILE="$REPO_ROOT/app/requirements.lock.txt"
+REQ_FILE="$REPO_ROOT/requirements-test.txt"
 
 # Allow overriding python with env var PYTHON (e.g. PYTHON=python3.11)
 PYTHON_CMD="${PYTHON:-}"
@@ -31,8 +32,17 @@ fi
 echo "Upgrading pip and setuptools in the virtualenv..."
 "$VENV_DIR/bin/pip" install --upgrade pip setuptools wheel
 
+if [[ -f "$LOCK_FILE" ]]; then
+  echo "Installing hash-locked app requirements from $LOCK_FILE"
+  # --no-deps keeps upstream orjson out; meteorjson[orjson] redirects its imports.
+  "$VENV_DIR/bin/pip" install --require-hashes --no-deps --only-binary :all: -r "$LOCK_FILE"
+else
+  echo "Lock file not found at $LOCK_FILE" >&2
+  exit 1
+fi
+
 if [[ -f "$REQ_FILE" ]]; then
-  echo "Installing requirements from $REQ_FILE"
+  echo "Installing test requirements from $REQ_FILE"
   "$VENV_DIR/bin/pip" install -r "$REQ_FILE"
 else
   echo "Requirements file not found at $REQ_FILE; skipping install"

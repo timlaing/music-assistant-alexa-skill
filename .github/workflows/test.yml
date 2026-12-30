@@ -35,11 +35,15 @@ jobs:
           cache-dependency-path: |
             requirements-test.txt
             app/requirements.txt
+            app/requirements.lock.txt
 
       - name: Install dependencies
         run: |
           python -m venv .venv
           .venv/bin/pip install --upgrade pip
+          # Match the container: --no-deps + the lock excludes upstream orjson
+          # (meteorjson[orjson] redirects orjson imports to the patched fork).
+          .venv/bin/pip install --require-hashes --no-deps --only-binary :all: -r app/requirements.lock.txt
           .venv/bin/pip install -r requirements-test.txt
 
       # oscrypto 1.3.0 (via ask_sdk_webservice_support -> certvalidator) parses
