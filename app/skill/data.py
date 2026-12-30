@@ -137,6 +137,29 @@ def stream_url_for_echo(url):
     return re.sub(r"(?i)\.flac(?=$|\?)", ".mp3", url or "")
 
 
+def _timing_stamp(payload, version):
+    """Return the APL re-anchor stamp: MA fallback identity or push version."""
+    stamp = payload.get("timingStamp")
+    if isinstance(stamp, int) and not isinstance(stamp, bool):
+        return stamp
+    return version if isinstance(version, int) and not isinstance(version, bool) else 0
+
+
+def _live_classification(payload, url, duration):
+    """Return ``(live_stream, explicit_live)`` for a stream snapshot."""
+    live_flag = payload.get("live")
+    live_hint = live_flag if isinstance(live_flag, bool) else None
+    media_type = payload.get("mediaType") or payload.get("media_type")
+    explicit_live = _explicit_live(live_hint, media_type)
+    live_override = payload.get("liveStream")
+    if isinstance(live_override, bool):
+        return live_override, explicit_live
+    return (
+        _is_live_stream(url, duration, live=live_hint, media_type=media_type),
+        explicit_live,
+    )
+
+
 def _metadata(payload):
     payload = payload or {}
     secondary = " - ".join(
@@ -156,26 +179,8 @@ def _metadata(payload):
     # a new push. The /alexa/push-url path (set_alexa) has neither, so its stamp
     # stays 0.
     version = payload.get("version")
-    stamp = payload.get("timingStamp")
-    if not isinstance(stamp, int) or isinstance(stamp, bool):
-        stamp = (
-            version if isinstance(version, int) and not isinstance(version, bool) else 0
-        )
-    live_flag = payload.get("live")
-    live_hint = live_flag if isinstance(live_flag, bool) else None
-    media_type = payload.get("mediaType") or payload.get("media_type")
-    explicit_live = _explicit_live(live_hint, media_type)
-    live_override = payload.get("liveStream")
-    live_stream = (
-        live_override
-        if isinstance(live_override, bool)
-        else _is_live_stream(
-            url,
-            duration,
-            live=live_hint,
-            media_type=media_type,
-        )
-    )
+    stamp = _timing_stamp(payload, version)
+    live_stream, explicit_live = _live_classification(payload, url, duration)
     # Live radio has no seekable duration: even when MA reports a now-playing
     # song length, keep the indeterminate bar and play/pause-only controls.
     if explicit_live:
