@@ -135,19 +135,56 @@ def test_invocations_page_size_and_bounds(client, logs):
     assert "aria-current='page'>1</span>" in clamped_low
 
 
-def test_invocations_capped_to_last_100(client, logs):
+def test_invocations_window_capped_to_last_100(client, logs, monkeypatch):
     from app import app
 
-    assert app.config["INTENT_LOGS_MAXLEN"] == 100
+    assert app.config["INTENT_LOGS_MAXLEN"] == 500
     _add_numbered_logs(logs, 120)
     body = client.get("/invocations?per_page=50&page=2", headers=AUTH).get_data(
         as_text=True
     )
-    assert "100 invocations logged" in body
+    assert "100 of 120 invocations shown" in body
     # Last 100 logs have ids 1..100; page 2 of 50/page holds 50..1 (oldest end).
     assert "Invocation 50" in body
     assert "Invocation 1" in body
     assert "Invocation 101" not in body
+
+    # A smaller configured retention bounds the rendered window as well.
+    monkeypatch.setitem(app.config, "INTENT_LOGS_MAXLEN", 60)
+    capped = client.get("/invocations?per_page=50", headers=AUTH).get_data(as_text=True)
+    assert "60 of 120 invocations shown" in capped
+    assert "Invocation 60" in capped
+    assert "Invocation 61" not in capped
+
+
+def test_invocations_window_does_not_shrink_diagnostic_retention(client, logs):
+    from app import app
+
+    assert app.config["INTENT_LOGS_MAXLEN"] == 500
+    logs.append(
+        {
+            "incoming": {
+                "request": {"type": "AudioPlayer.PlaybackStarted"},
+                "context": {"System": {"device": {"deviceId": "device-123456"}}},
+            },
+            "ts": 1700000000,
+            "response_status": 200,
+        }
+    )
+    _add_numbered_logs(logs, 120)
+
+    body = client.get("/invocations?per_page=50", headers=AUTH).get_data(as_text=True)
+    assert "100 of 121 invocations shown" in body
+    assert "PlaybackStarted" not in body
+
+    fragment = client.get("/status/invocations", headers=AUTH).json[
+        "echo_playback_html"
+    ]
+    assert "Playback confirmed" in fragment
+    assert "123456" in fragment
+    assert "device-123456" in client.get("/devices", headers=AUTH).get_data(
+        as_text=True
+    )
 
 
 def test_status_invocations_count_endpoint(client, logs):

@@ -12,6 +12,7 @@ NO_RESPONSE = "(no response)"
 NO_TIMESTAMP = "(no timestamp)"
 NO_REQUEST_NAME = "(no request name)"
 
+# Display window for the page, bounded by INTENT_LOGS_MAXLEN retention.
 MAX_INVOCATIONS = 100
 DEFAULT_PAGE_SIZE = 20
 PAGE_SIZES = (10, 20, 50)
@@ -229,7 +230,7 @@ def _page_url(page, page_size):
     return f"?page={safe_page}&per_page={safe_size}"
 
 
-def _pagination_html(page, page_size, total, total_pages):
+def _pagination_html(page, page_size, total, total_pages, retained=None):
     """Render page-size links and Previous/page-number/Next navigation."""
     sizes = " ".join(
         (
@@ -239,8 +240,13 @@ def _pagination_html(page, page_size, total, total_pages):
         )
         for size in PAGE_SIZES
     )
+    count_text = (
+        f"{total} of {retained} invocations shown"
+        if retained is not None and retained > total
+        else f"{total} invocations logged"
+    )
     toolbar = (
-        f"<div class='ma-toolbar'><span class='ma-muted'>{total} invocations logged</span>"
+        f"<div class='ma-toolbar'><span class='ma-muted'>{count_text}</span>"
         f"<span class='ma-muted'>Per page: {sizes}</span></div>"
     )
     if total_pages <= 1:
@@ -279,9 +285,15 @@ def _pagination_html(page, page_size, total, total_pages):
     return toolbar, nav
 
 
-def _invocations_body(intent_logs, page=1, page_size=DEFAULT_PAGE_SIZE):
-    """Assemble a paginated slice of the last MAX_INVOCATIONS invocations."""
-    capped = list(intent_logs)[-MAX_INVOCATIONS:]
+def _invocations_body(
+    intent_logs,
+    page=1,
+    page_size=DEFAULT_PAGE_SIZE,
+    window_cap=MAX_INVOCATIONS,
+):
+    """Assemble a paginated slice of the last window_cap invocations."""
+    all_logs = list(intent_logs)
+    capped = all_logs[-window_cap:] if window_cap > 0 else []
     total = len(capped)
     if page_size not in PAGE_SIZES:
         page_size = DEFAULT_PAGE_SIZE
@@ -305,7 +317,9 @@ def _invocations_body(intent_logs, page=1, page_size=DEFAULT_PAGE_SIZE):
         rows.append(_render_row(entry_id, entry, detail_id))
         cards.append(_render_record(entry_id, entry, detail_id))
         details.append(_render_detail(entry, detail_id))
-    toolbar, pagination = _pagination_html(page, page_size, total, total_pages)
+    toolbar, pagination = _pagination_html(
+        page, page_size, total, total_pages, retained=len(all_logs)
+    )
     table = (
         "<table class='ma-table'><thead><tr><th>Time</th><th>Request</th>"
         "<th>Device</th><th>HTTP status</th><th></th></tr></thead><tbody>"
@@ -339,7 +353,11 @@ def invocations():
     if intent_logs:
         page = request.args.get("page", default=1, type=int)
         page_size = request.args.get("per_page", default=DEFAULT_PAGE_SIZE, type=int)
-        body = _invocations_body(intent_logs, page=page, page_size=page_size)
+        maxlen = current_app.config.get("INTENT_LOGS_MAXLEN", 500)
+        window_cap = max(1, min(MAX_INVOCATIONS, maxlen or 500))
+        body = _invocations_body(
+            intent_logs, page=page, page_size=page_size, window_cap=window_cap
+        )
     else:
         body = '<div class="muted">No invocations logged</div>'
     return _invocations_response(body)
