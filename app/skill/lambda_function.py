@@ -1057,7 +1057,11 @@ def _apl_transport_play(handler_input):
 def _apl_transport_skip(handler_input, command):
     player_id = device_mapping.get_player_for_device(_device_id_from(handler_input))
     if player_id and not ma_control.send_player_command(player_id, command):
-        logger.warning("Failed to send %s to MA player %s", command, player_id)
+        logger.warning(
+            "Failed to send %s to MA player %s",
+            _sanitize_log_value(command),
+            _sanitize_log_value(player_id),
+        )
     util.apl_set_paused(handler_input.response_builder, False)
 
 
@@ -1068,7 +1072,9 @@ def _apl_transport_seek(handler_input, value):
         if not ma_control.send_player_command(
             player_id, "seek", position_ms=position_ms
         ):
-            logger.warning("Failed to seek MA player %s", player_id)
+            logger.warning(
+                "Failed to seek MA player %s", _sanitize_log_value(player_id)
+            )
         util.apl_set_paused(handler_input.response_builder, False)
 
 
