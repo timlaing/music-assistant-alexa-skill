@@ -109,7 +109,8 @@ def test_invocations_page_size_and_bounds(client, logs):
         as_text=True
     )
     assert _page_rows(ten) == 5
-    assert "Invocation 5" in ten and "Invocation 1" in ten
+    assert "Invocation 5" in ten
+    assert "Invocation 1" in ten
     assert "href='?page=2&per_page=10'" in ten
 
     invalid_size = client.get("/invocations?per_page=9999", headers=AUTH).get_data(

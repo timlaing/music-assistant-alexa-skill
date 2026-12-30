@@ -222,9 +222,11 @@ def _render_detail(entry, detail_id):
 
 def _page_url(page, page_size):
     """Build a relative query link so ingress/base path prefixes are kept."""
+    safe_page = escape(int(page))
+    safe_size = escape(int(page_size))
     if page_size == DEFAULT_PAGE_SIZE:
-        return f"?page={page}"
-    return f"?page={page}&per_page={page_size}"
+        return f"?page={safe_page}"
+    return f"?page={safe_page}&per_page={safe_size}"
 
 
 def _pagination_html(page, page_size, total, total_pages):
