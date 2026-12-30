@@ -382,7 +382,7 @@ def play(
     # the screen shows artwork/progress while native AudioPlayer streams MA's
     # audio (no hidden APL Video/ExoPlayer path).
     if supports_apl and apl_enabled():
-        add_apl(response_builder, device_id=device_id)
+        add_apl(response_builder, device_id=device_id, initial_offset_ms=offset)
     _add_play_directive(response_builder, url, offset)
     response_builder.set_should_end_session(True)
 

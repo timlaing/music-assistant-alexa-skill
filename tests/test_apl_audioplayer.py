@@ -81,8 +81,11 @@ def test_launch_with_apl_emits_render_document_and_audioplayer_play(
     assert item["primaryText"] == "Song"
     assert item["coverImageSource"] == "https://cdn.example.com/cover.jpg"
     assert item["durationMs"] == 210000
-    assert item["elapsedMs"] == 3000
+    # The slider starts at the same offset as AudioPlayer.Play (0 on launch).
+    assert item["elapsedMs"] == 0
+    assert item["timingAgeMs"] == 0
     stream = response["directives"][1]["audioItem"]["stream"]
+    assert stream["offsetInMilliseconds"] == 0
     assert stream["url"] == STREAM
     assert stream["token"] == STREAM
     assert response["shouldEndSession"] is True
@@ -412,3 +415,36 @@ def test_live_page_stream_update_normalizes_flac_for_audioplayer(
     # resume lookups using APL's normalized audioSources match.
     invoke(event("AudioPlayer.PlaybackStopped", token=mp3, offset=30_000))
     assert util.get_resume_offset("echo-1", mp3) == 30_000
+
+
+def test_apl_play_seeds_slider_from_audioplayer_offset(monkeypatch):
+    import time
+
+    monkeypatch.setenv("ENABLE_APL", "true")
+    shared_store.set_ma(
+        {
+            "streamUrl": STREAM,
+            "title": "Song",
+            "durationMs": 395000,
+            "elapsedMs": 22000,
+            "timestamp": time.time() - 60,
+        }
+    )
+    builder = ResponseFactory()
+    response = util.play(
+        url=STREAM,
+        offset=120_000,
+        text=None,
+        response_builder=builder,
+        supports_apl=True,
+    )
+    assert [d.object_type for d in response.directives] == [
+        "Alexa.Presentation.APL.RenderDocument",
+        "AudioPlayer.Play",
+    ]
+    item = response.directives[0].document["mainTemplate"]["items"][0]
+    assert item["elapsedMs"] == 120_000
+    assert item["incomingElapsedMs"] == 120_000
+    assert item["timingAgeMs"] == 0
+    assert item["durationMs"] == 395000
+    assert response.directives[1].audio_item.stream.offset_in_milliseconds == 120_000
