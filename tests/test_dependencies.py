@@ -43,3 +43,8 @@ def test_unlocked_app_requirements_are_never_installed(path):
         for line in lines
     )
     assert "-r app/requirements.txt" not in lines
+
+
+def test_setup_venv_removes_stale_upstream_orjson():
+    lines = (ROOT / "scripts/setup_venv.sh").read_text().splitlines()
+    assert any(re.search(r'pip"? uninstall -y\s+orjson\b', line) for line in lines)

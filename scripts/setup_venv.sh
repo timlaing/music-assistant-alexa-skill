@@ -41,6 +41,13 @@ else
   exit 1
 fi
 
+# Existing venvs created before the meteorjson migration can still contain
+# upstream orjson; --no-deps does not remove unlisted distributions.
+if "$VENV_DIR/bin/pip" show orjson >/dev/null 2>&1; then
+  echo "Removing stale upstream orjson from the virtualenv..."
+  "$VENV_DIR/bin/pip" uninstall -y orjson
+fi
+
 if [[ -f "$REQ_FILE" ]]; then
   echo "Installing test requirements from $REQ_FILE"
   "$VENV_DIR/bin/pip" install -r "$REQ_FILE"
