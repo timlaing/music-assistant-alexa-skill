@@ -650,19 +650,27 @@ def _extract_player_timing(player, queue, now=None):
     state = _enum_value(queue.get("state")) or _enum_value(player.get("playback_state"))
     elapsed_ms = _current_elapsed(elapsed_s, last_updated, state, now)
 
-    live_stream = media_type in _LIVE_MEDIA_TYPES or not duration_s
-    overlay = {"liveStream": live_stream, "timestamp": now}
-    if not live_stream:
-        duration_ms = int(duration_s * 1000)
-        overlay["durationMs"] = duration_ms
-        if elapsed_ms is not None:
-            overlay["elapsedMs"] = min(elapsed_ms, duration_ms)
-    else:
+    confirmed_live = media_type in _LIVE_MEDIA_TYPES
+    overlay = {}
+    if confirmed_live:
         # Radio/live streams must stay indeterminate even if MA reports a
         # container duration or the push carried a stale durationMs.
+        overlay["liveStream"] = True
         overlay["durationMs"] = 0
         if elapsed_ms is not None:
             overlay["elapsedMs"] = elapsed_ms
+    elif duration_s:
+        duration_ms = int(duration_s * 1000)
+        overlay["liveStream"] = False
+        overlay["durationMs"] = duration_ms
+        if elapsed_ms is not None:
+            overlay["elapsedMs"] = min(elapsed_ms, duration_ms)
+    # Without a duration or confirmed live media_type, keep the push's own
+    # duration/live classification rather than downgrading a bounded track.
+    if "elapsedMs" in overlay:
+        # Only a freshly fetched elapsed sample is timestamped at fetch time;
+        # otherwise the merge must retain the push timestamp to age its sample.
+        overlay["timestamp"] = now
     queue_item_id = current_item.get("queue_item_id") or current_media.get(
         "queue_item_id"
     )
@@ -729,13 +737,18 @@ def _dedupe_refs(candidates):
 def _cached_timing(key, down_key):
     now = time.monotonic()
     with _timing_lock:
-        cached = _timing_cache.get(key) or _timing_cache.get(down_key)
-        if cached and now - cached["at"] < cached["ttl"]:
-            return True, cached["overlay"]
+        entry = _timing_cache.get(key)
+        if entry and now - entry["at"] < entry["ttl"]:
+            return True, entry["overlay"]
+        if entry:
+            _timing_cache.pop(key, None)
+        # An expired player entry must not hide a still-valid server-wide
+        # failure entry (30 s backoff), so check down_key independently.
+        down = _timing_cache.get(down_key)
+        if down and now - down["at"] < down["ttl"]:
+            return True, down["overlay"]
         cutoff = now - _TIMING_CACHE_MAX_AGE
-        for old_key in [
-            k for k, entry in _timing_cache.items() if entry["at"] < cutoff
-        ]:
+        for old_key in [k for k, item in _timing_cache.items() if item["at"] < cutoff]:
             _timing_cache.pop(old_key, None)
     return False, None
 

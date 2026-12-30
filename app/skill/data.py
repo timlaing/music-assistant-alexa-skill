@@ -267,9 +267,13 @@ def _ma_timing_stamp(version, overlay):
     reset every 2 s.
     """
     base = version if isinstance(version, int) and not isinstance(version, bool) else 0
-    identity = "|".join(
-        str(overlay.get(key) or "")
-        for key in ("durationMs", "queueItemId", "liveStream")
+    identity = (
+        "|".join(
+            str(overlay.get(key) or "")
+            for key in ("durationMs", "queueItemId", "liveStream")
+        )
+        + "|elapsed:"
+        + str("elapsedMs" in overlay)
     )
     return (base + 1) * 2**32 + zlib.crc32(identity.encode("utf-8"))
 
@@ -362,6 +366,7 @@ def _meta_signature(payload, info, player_key, previous=None, enrich_timing=True
     )
     timing = (
         info.get("timingStamp"),
+        info.get("hasElapsedSample"),
         info.get("durationMs"),
         info.get("sliderType"),
         info.get("queueItemId"),
@@ -369,7 +374,7 @@ def _meta_signature(payload, info, player_key, previous=None, enrich_timing=True
     if (
         not enrich_timing
         and isinstance(previous, tuple)
-        and len(previous) == 10
+        and len(previous) == 11
         and previous[:6] == base
     ):
         timing = previous[6:]

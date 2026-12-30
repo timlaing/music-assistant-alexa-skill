@@ -503,3 +503,127 @@ def test_url_only_audio_data_preserves_ma_timing_signature(client, monkeypatch):
 
     assert util.audio_data(device_id="echo-1")["primaryText"] == "Pushed Song"
     assert data.get_latest(device_id="echo-1", track_changes=True)["changed"] is False
+
+
+def test_elapsed_sample_recovery_updates_signature_and_anchor(
+    client, monkeypatch, ma_credentials
+):
+    state = {"elapsed": None}
+
+    async def timing(server_url, token, candidates, stream_url=None, version=None):
+        overlay = {"durationMs": 180000, "queueItemId": "q-1", "liveStream": False}
+        if state["elapsed"] is not None:
+            overlay["elapsedMs"] = state["elapsed"]
+            overlay["timestamp"] = time.time()
+        return overlay
+
+    monkeypatch.setattr(ma_control, "_fetch_player_timing", timing)
+    _push_without_timing(
+        client,
+        url=SINGLE_URL,
+        durationMs=180000,
+        queueItemId="q-1",
+        playerId="Echo",
+    )
+    initial = data.get_latest(device_id="echo-1", track_changes=True)
+    assert initial["changed"] is True
+    assert initial["info"]["hasElapsedSample"] is False
+    assert data.get_latest(device_id="echo-1", track_changes=True)["changed"] is False
+
+    clock = {"now": time.monotonic()}
+    monkeypatch.setattr(ma_control.time, "monotonic", lambda: clock["now"])
+    clock["now"] += ma_control._TIMING_TTL + 1.0
+    state["elapsed"] = 45000
+    recovered = data.get_latest(device_id="echo-1", track_changes=True)
+    assert recovered["changed"] is True
+    assert recovered["info"]["hasElapsedSample"] is True
+    assert recovered["info"]["elapsedMs"] == 45000
+    assert recovered["info"]["timingStamp"] != initial["info"]["timingStamp"]
+
+
+def test_unavailable_ma_duration_preserves_pushed_timing(
+    client, monkeypatch, ma_credentials
+):
+    _fake_ma_client(
+        monkeypatch,
+        [],
+        {"player_id": "p1", "current_media": {"queue_item_id": "q-1"}},
+        None,
+        fail_commands=("player_queues/get",),
+    )
+    pushed_at = time.time() - 10
+    shared_store.set_ma(
+        {
+            "streamUrl": SINGLE_URL,
+            "title": "Song",
+            "playerId": "p1",
+            "durationMs": 180000,
+            "elapsedMs": 30000,
+            "timestamp": pushed_at,
+            "version": 7,
+        }
+    )
+    overlay = ma_control.fetch_player_timing(["p1"], stream_url=SINGLE_URL, version=7)
+    assert "liveStream" not in overlay
+    assert "durationMs" not in overlay
+    assert "timestamp" not in overlay
+    assert overlay["queueItemId"] == "q-1"
+
+    snapshot = dict(shared_store.get_ma())
+    snapshot["timestamp"] = pushed_at
+    info = data._metadata({**snapshot, **overlay})
+    assert info["durationMs"] == 180000
+    assert info["elapsedMs"] == 30000
+    assert info["liveStream"] is False
+    assert info["sliderType"] == "determinate"
+    assert 9000 <= info["timingAgeMs"] <= 11000
+
+
+def test_overlay_without_elapsed_keeps_push_timestamp():
+    overlay = ma_control._extract_player_timing(
+        {"player_id": "p1", "current_media": {"queue_item_id": "q-1"}}, None
+    )
+    assert "elapsedMs" not in overlay
+    assert "timestamp" not in overlay
+    pushed_at = time.time() - 10
+    info = data._metadata(
+        {
+            "streamUrl": FLOW_URL,
+            "elapsedMs": 30000,
+            "timestamp": pushed_at,
+            **overlay,
+        }
+    )
+    assert info["elapsedMs"] == 30000
+    assert 9000 <= info["timingAgeMs"] <= 11000
+
+
+def test_expired_player_entry_does_not_hide_failure_backoff(
+    monkeypatch, ma_credentials
+):
+    now = time.monotonic()
+    key = (
+        "http://ma.internal:8095",
+        "secret-token",
+        ("p1",),
+        FLOW_URL,
+        1,
+    )
+    down_key = ("http://ma.internal:8095", "secret-token", "down")
+    monkeypatch.setattr(
+        ma_control,
+        "_timing_cache",
+        {
+            key: {"at": now - 5, "overlay": {"durationMs": 1000}, "ttl": 2},
+            down_key: {"at": now - 1, "overlay": None, "ttl": 30},
+        },
+    )
+    monkeypatch.setattr(
+        ma_control,
+        "_fetch_player_timing",
+        AsyncMock(side_effect=AssertionError("must honour failure backoff")),
+    )
+    assert (
+        ma_control.fetch_player_timing(["p1"], stream_url=FLOW_URL, version=1) is None
+    )
+    assert key not in ma_control._timing_cache
