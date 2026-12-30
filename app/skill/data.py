@@ -6,6 +6,7 @@ import re
 import sys
 import threading
 import time
+import zlib
 from contextvars import ContextVar
 from urllib.parse import urlsplit
 
@@ -150,8 +151,10 @@ def _metadata(payload):
     if duration and elapsed:
         elapsed = min(elapsed, duration)
     # MA player snapshots carry a monotonic `version`; that is the timingStamp
-    # the APL screen watches to re-anchor its clock on fresh pushes. The
-    # /alexa/push-url path (set_alexa) has no version, so its stamp stays 0.
+    # the APL screen watches to re-anchor its clock on fresh pushes. MA timing
+    # fallback supplies an explicit composite stamp when timing arrives without
+    # a new push. The /alexa/push-url path (set_alexa) has neither, so its stamp
+    # stays 0.
     version = payload.get("version")
     stamp = payload.get("timingStamp")
     if not isinstance(stamp, int) or isinstance(stamp, bool):
@@ -197,9 +200,7 @@ def _metadata(payload):
         # Only a real position sample may be aged; a missing elapsedMs must not
         # turn the render delay into a fabricated playback position.
         "timingAgeMs": _timing_age_ms(payload) if elapsed_sample is not None else 0,
-        "timingStamp": version
-        if isinstance(version, int) and not isinstance(version, bool)
-        else 0,
+        "timingStamp": stamp,
         "liveStream": live_stream,
         "sliderType": _slider_type(live_stream, duration),
     }
@@ -257,6 +258,22 @@ def _needs_ma_timing(payload):
     return not (isinstance(queue_item_id, str) and queue_item_id)
 
 
+def _ma_timing_stamp(version, overlay):
+    """Stable numeric APL re-anchor stamp for a push + MA timing identity.
+
+    Changes when the push version changes or when MA-derived timing appears or
+    changes (so late-arriving timing re-anchors the progress clock), but stays
+    constant across cached refreshes of the same timing so the clock is not
+    reset every 2 s.
+    """
+    base = version if isinstance(version, int) and not isinstance(version, bool) else 0
+    identity = "|".join(
+        str(overlay.get(key) or "")
+        for key in ("durationMs", "queueItemId", "liveStream")
+    )
+    return (base + 1) * 2**32 + zlib.crc32(identity.encode("utf-8"))
+
+
 def _with_ma_timing(payload, device_id=None, player_key=None):
     """Backfill missing push timing from MA's control API (issue #204).
 
@@ -283,14 +300,18 @@ def _with_ma_timing(payload, device_id=None, player_key=None):
         shared_store.player_from_stream(stream_url),
         shared_store.extract_player_key(stream_url),
     ]
+    version = payload.get("version")
     try:
-        overlay = ma_control.fetch_player_timing(candidates, stream_url=stream_url)
+        overlay = ma_control.fetch_player_timing(
+            candidates, stream_url=stream_url, version=version
+        )
     except Exception:
         return payload
     if not overlay:
         return payload
     merged = dict(payload)
     merged.update(overlay)
+    merged["timingStamp"] = _ma_timing_stamp(version, overlay)
     return merged
 
 
@@ -329,6 +350,32 @@ def enrich_pinned_timing(device_id=None):
     return get_info()
 
 
+def _meta_signature(payload, info, player_key, previous=None, enrich_timing=True):
+    """Build the APL change signature, keeping MA timing on URL-only reads."""
+    base = (
+        (payload or {}).get("version"),
+        player_key,
+        info.get("audioSources"),
+        info.get("primaryText"),
+        info.get("secondaryText"),
+        info.get("coverImageSource"),
+    )
+    timing = (
+        info.get("timingStamp"),
+        info.get("durationMs"),
+        info.get("sliderType"),
+        info.get("queueItemId"),
+    )
+    if (
+        not enrich_timing
+        and isinstance(previous, tuple)
+        and len(previous) == 10
+        and previous[:6] == base
+    ):
+        timing = previous[6:]
+    return base + timing
+
+
 def get_latest(
     device_id=None, prefer_latest=False, track_changes=False, enrich_timing=True
 ):
@@ -348,20 +395,12 @@ def get_latest(
         or (payload or {}).get("playerId")
         or shared_store.extract_player_key(info.get("audioSources"))
     )
-    sig = (
-        (payload or {}).get("version"),
-        player_key,
-        info.get("audioSources"),
-        info.get("primaryText"),
-        info.get("secondaryText"),
-        info.get("coverImageSource"),
-        info.get("durationMs"),
-        info.get("sliderType"),
-        info.get("queueItemId"),
-    )
     sig_key = device_id or "_default"
     with _meta_lock:
         prev_sig = _device_meta_sig.get(sig_key)
+        sig = _meta_signature(
+            payload, info, player_key, previous=prev_sig, enrich_timing=enrich_timing
+        )
         changed = (prev_sig != sig) if track_changes else True
         if info.get("audioSources"):
             _device_meta_sig[sig_key] = sig

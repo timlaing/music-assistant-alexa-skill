@@ -13,8 +13,9 @@ from ask_sdk_core.response_helper import ResponseFactory
 from music_assistant_api import ma_routes
 from skill import apl, data, device_mapping, ma_control, util
 
-from test_playback import AUTH, invoke
+from test_apl_track_timing import FRESH_STAMP
 from test_live_page_contract import _apl_event
+from test_playback import AUTH, invoke
 
 FLOW_URL = (
     "https://streams.example.com/music/flow/session/queue/item/Echo%20Dot%201.mp3"
@@ -427,3 +428,77 @@ def test_metadata_refresh_picks_up_ma_timing_once_track_duration_appears(
     assert props[("AudioPlayerRoot", "sliderType")] == "determinate"
     assert props[("AudioPlayerRoot", "audioControlType")] == "skip"
     assert props[("AudioPlayerRoot", "liveStream")] is False
+    # A fresh timingStamp re-anchors the APL progress clock to the newly
+    # acquired MA elapsedMs without requiring another /ma/push-url push.
+    stamp = props[("AudioPlayerRoot", "incomingTimingStamp")]
+    assert stamp != shared_store.get_player_snapshot("ma-echo-1")["version"]
+    assert props[("AudioPlayerRoot", "progressAnchor")] == (
+        "${" + FRESH_STAMP + " ? event.target.bind.timingAnchor "
+        ": event.target.bind.progressAnchor}"
+    )
+    # Cached refreshes of the same timing keep the stamp stable.
+    assert data.get_latest(device_id="echo-1", track_changes=True)["changed"] is False
+    assert data.get_info()["timingStamp"] == stamp
+
+
+def test_same_stream_url_new_push_refetches_ma_timing(client, monkeypatch):
+    monkeypatch.setenv("MA_API_URL", "http://ma.internal:8095")
+    monkeypatch.setenv("MA_API_TOKEN", "tok")
+    items = iter(["item-old", "item-new"])
+
+    async def timing(server_url, token, candidates, stream_url=None, version=None):
+        return {
+            "durationMs": 180000,
+            "elapsedMs": 3000,
+            "queueItemId": next(items),
+            "liveStream": False,
+            "timestamp": time.time(),
+        }
+
+    monkeypatch.setattr(ma_control, "_fetch_player_timing", timing)
+    _push_without_timing(client, url=FLOW_URL, title="Song One", playerId="Echo")
+    first = data.get_latest(device_id="echo-1", track_changes=True)["info"]
+    _push_without_timing(client, url=FLOW_URL, title="Song Two", playerId="Echo")
+    second = data.get_latest(device_id="echo-1", track_changes=True)["info"]
+    assert first["queueItemId"] == "item-old"
+    assert second["queueItemId"] == "item-new"
+    assert second["primaryText"] == "Song Two"
+
+
+def test_transport_command_failure_uses_server_wide_backoff(
+    monkeypatch, ma_credentials
+):
+    async def fail_all(command, **kwargs):
+        raise CannotConnect("transport lost")
+
+    client = SimpleNamespace(send_command=AsyncMock(side_effect=fail_all))
+    monkeypatch.setattr(
+        ma_control, "MusicAssistantClient", _fake_client_context(client)
+    )
+    assert ma_control.fetch_player_timing(["p1"], stream_url=FLOW_URL) is None
+    # Different player and stream also short-circuit via the server-wide cache.
+    assert ma_control.fetch_player_timing(["p2"], stream_url=SINGLE_URL) is None
+    assert client.send_command.call_count == 1
+
+
+def test_url_only_audio_data_preserves_ma_timing_signature(client, monkeypatch):
+    monkeypatch.setenv("MA_API_URL", "http://ma.internal:8095")
+    monkeypatch.setenv("MA_API_TOKEN", "tok")
+
+    async def timing(server_url, token, candidates, stream_url=None, version=None):
+        return {
+            "durationMs": 210000,
+            "elapsedMs": 4000,
+            "queueItemId": "item-1",
+            "liveStream": False,
+            "timestamp": time.time(),
+        }
+
+    monkeypatch.setattr(ma_control, "_fetch_player_timing", timing)
+    _push_without_timing(client, url=FLOW_URL, playerId="Echo")
+    first = data.get_latest(device_id="echo-1", track_changes=True)
+    assert first["changed"] is True
+    assert data.get_latest(device_id="echo-1", track_changes=True)["changed"] is False
+
+    assert util.audio_data(device_id="echo-1")["primaryText"] == "Pushed Song"
+    assert data.get_latest(device_id="echo-1", track_changes=True)["changed"] is False

@@ -27,11 +27,20 @@ import aiohttp
 from music_assistant_client import MusicAssistantClient
 from music_assistant_client.exceptions import (
     CannotConnect,
+    ConnectionClosed,
     ConnectionFailed,
     InvalidServerVersion,
+    InvalidState,
+    NotConnected,
+    TransportError,
 )
 from music_assistant_models.enums import MediaType
-from music_assistant_models.errors import MusicAssistantError
+from music_assistant_models.errors import (
+    AuthenticationFailed,
+    AuthenticationRequired,
+    InvalidToken,
+    MusicAssistantError,
+)
 
 from env_secrets import get_env_secret
 from . import playback_requests
@@ -538,6 +547,22 @@ _LIVE_MEDIA_TYPES = {
     MediaType.FLOW_STREAM.value,
 }
 
+# Connection/credential failures must reach fetch_player_timing's server-wide
+# failure cache; only local per-player/queue command misses are swallowed.
+_MA_UNAVAILABLE_ERRORS = (
+    TransportError,
+    ConnectionClosed,
+    InvalidServerVersion,
+    InvalidState,
+    NotConnected,
+    AuthenticationFailed,
+    AuthenticationRequired,
+    InvalidToken,
+    aiohttp.ClientError,
+    OSError,
+    TimeoutError,
+)
+
 
 def _finite_non_negative(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -649,7 +674,10 @@ def _extract_player_timing(player, queue, now=None):
 async def _safe_command(client, command, **kwargs):
     try:
         return await client.send_command(command, **kwargs)
+    except _MA_UNAVAILABLE_ERRORS:
+        raise
     except Exception:
+        # Local per-player/queue misses (unknown player, empty queue, etc.).
         return None
 
 
@@ -712,7 +740,7 @@ def _cached_timing(key, down_key):
     return False, None
 
 
-def fetch_player_timing(candidates, stream_url=None):
+def fetch_player_timing(candidates, stream_url=None, version=None):
     """Return cached MA track-timing overlay for ``candidates``, or None.
 
     ``candidates`` are player ids or display names in priority order (mapped
@@ -726,7 +754,7 @@ def fetch_player_timing(candidates, stream_url=None):
     if not server_url or not token or not refs:
         return None
 
-    key = (server_url, token, tuple(refs), stream_url or "")
+    key = (server_url, token, tuple(refs), stream_url or "", version)
     down_key = (server_url, token, "down")
     hit, cached_overlay = _cached_timing(key, down_key)
     if hit:
