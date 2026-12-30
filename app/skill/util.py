@@ -64,13 +64,14 @@ def _apl_paused_commands(paused):
             ),
             _apl_set("paused", True),
         ]
-    # Shifting anchorTime to pausedAt discards the time spent paused without
-    # reading progressMs (which is only available in component scope).
+    # Shifting anchorTime forward by the pause duration discards time spent
+    # paused while keeping the frozen progress position, without reading
+    # progressMs (which is only available in component scope).
     return [
         _apl_set(
             "anchorTime",
-            "${event.target.bind.paused ? event.target.bind.pausedAt "
-            ": event.target.bind.anchorTime}",
+            "${event.target.bind.paused ? event.target.bind.anchorTime "
+            "+ (utcTime - event.target.bind.pausedAt) : event.target.bind.anchorTime}",
         ),
         _apl_set("paused", False),
     ]

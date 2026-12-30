@@ -349,3 +349,25 @@ def test_live_page_pending_actions_use_latest_pause_or_resume(mapped_echo, monke
     shared_store.queue_live_action("Echo Dot 1", "pause")
     response = invoke(_apl_event())
     assert _directive_types(response)[0] == "AudioPlayer.Stop"
+
+
+def test_resume_anchor_discards_paused_duration(monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    builder = ResponseFactory()
+    util.apl_set_paused(builder, False)
+    commands = [
+        command
+        for directive in builder.response.directives
+        for command in getattr(directive, "commands", [])
+    ]
+    assert _property(commands, "anchorTime") == (
+        "${event.target.bind.paused ? event.target.bind.anchorTime "
+        "+ (utcTime - event.target.bind.pausedAt) : event.target.bind.anchorTime}"
+    )
+    assert _property(commands, "paused") is False
+    # progressAnchor=5s at anchorTime=10s, paused at 40s and resumed at 130s:
+    # frozen 35s must stay 35s after shifting anchorTime by the paused duration.
+    progress_anchor, anchor_time, paused_at, utc_time = 5000, 10000, 40000, 130000
+    frozen = progress_anchor + (paused_at - anchor_time)
+    shifted = anchor_time + (utc_time - paused_at)
+    assert progress_anchor + (utc_time - shifted) == frozen == 35000
