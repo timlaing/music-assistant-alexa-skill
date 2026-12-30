@@ -10,8 +10,11 @@ from skill import apl, data, util
 from test_live_page_contract import STREAM, _apl_event
 from test_playback import AUTH, invoke
 
-STAGE_GUARD = "${!paused || incomingQueueItemId != acceptedQueueItemId}"
-REANCHOR_WHEN = "${timingStamp != lastTimingStamp}"
+STAGE_GUARD = (
+    "${!event.target.bind.paused || "
+    "event.target.bind.incomingQueueItemId != event.target.bind.acceptedQueueItemId}"
+)
+REANCHOR_WHEN = "${event.target.bind.timingStamp != event.target.bind.lastTimingStamp}"
 
 
 def _directive(response_builder):
@@ -39,7 +42,7 @@ def _commands(response_builder):
     return _directive(response_builder).commands
 
 
-def _property(commands, component_id, prop, default="AudioPlayerState"):
+def _property(commands, component_id, prop, default="AudioPlayerRoot"):
     target = component_id if component_id is not None else default
     for command in commands:
         if (
@@ -219,7 +222,7 @@ def test_update_apl_metadata_refreshes_timing_without_resetting_progress(monkeyp
         "lastTimingStamp",
     }
     assert next(c["value"] for c in reanchor if c["property"] == "progressAnchor") == (
-        "${timingAnchor}"
+        "${event.target.bind.timingAnchor}"
     )
 
 
@@ -640,8 +643,8 @@ def test_refresh_does_not_overwrite_paused_elapsed(monkeypatch):
     staged = [c for c in commands if c.get("when") == STAGE_GUARD]
     assert {c["property"] for c in staged} == {"elapsedMs", "timingStamp"}
     assert {c["value"] for c in staged} == {
-        "${incomingElapsedMs}",
-        "${incomingTimingStamp}",
+        "${event.target.bind.incomingElapsedMs}",
+        "${event.target.bind.incomingTimingStamp}",
     }
     document = apl._load_apl_template()
     binds = _bind(document)
@@ -863,8 +866,8 @@ def test_component_side_acceptance_holds_paused_position():
         if c.get("when") == STAGE_GUARD
     }
     assert accept == {
-        "elapsedMs": "${incomingElapsedMs}",
-        "timingStamp": "${incomingTimingStamp}",
+        "elapsedMs": "${event.target.bind.incomingElapsedMs}",
+        "timingStamp": "${event.target.bind.incomingTimingStamp}",
     }
     # With paused=true and same queue item, the guard is false and the paused
     # render's elapsedMs/timingStamp binds remain untouched.

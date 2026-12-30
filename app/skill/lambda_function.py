@@ -379,6 +379,28 @@ def _sync_to_ma_unless_echo(handler_input, command):
         )
 
 
+def _sync_to_ma_for_apl_transport(handler_input, command, echo_command):
+    """Forward an APL transport pause/resume to MA and mark its echoed intent.
+
+    The UserEvent response already emits the Alexa-side Stop/Play directive, so
+    PauseIntentHandler/ResumeIntentHandler must swallow MA's echoed utterance
+    instead of sending a second directive to the Echo.
+    """
+    device_id = _device_id_from(handler_input)
+    player_id = device_mapping.get_player_for_device(device_id)
+    if not player_id:
+        return
+    if command == "pause":
+        playback_requests.begin(player_id)
+    ma_control.mark_ma_triggered(device_id, echo_command)
+    if not ma_control.send_player_command(player_id, command):
+        logger.warning(
+            "Failed to sync %s to MA player %s",
+            _sanitize_log_value(command),
+            _sanitize_log_value(player_id),
+        )
+
+
 # How long the launch/play handler waits for MA to push a refreshed stream
 # URL after asking it to resume, and the polling interval while waiting.
 _REFRESH_WAIT_SECONDS = 2.5
@@ -500,9 +522,16 @@ class PauseIntentHandler(AbstractRequestHandler):
         if getattr(handler_input.request_envelope, "session", None):
             session_new = bool(handler_input.request_envelope.session.new)
 
+        device_id = _device_id_from(handler_input)
+        if ma_control.is_echo_of_ma_command(device_id, "pause_apl"):
+            logger.info(
+                "Suppressing pause echo of our own APL transport pause for device_id=%s",
+                _sanitize_log_value(device_id),
+            )
+            return handler_input.response_builder.response
+
         _sync_to_ma_unless_echo(handler_input, "pause")
 
-        device_id = _device_id_from(handler_input)
         return util.pause(
             text=None,
             response_builder=handler_input.response_builder,
@@ -535,6 +564,12 @@ class ResumeIntentHandler(AbstractRequestHandler):
             # instead of playing the stream a second time.
             logger.info(
                 "Suppressing resume echo of our own stream URL refresh for device_id=%s",
+                _sanitize_log_value(device_id),
+            )
+            return handler_input.response_builder.response
+        if ma_control.is_echo_of_ma_command(device_id, "resume_apl"):
+            logger.info(
+                "Suppressing resume echo of our own APL transport play for device_id=%s",
                 _sanitize_log_value(device_id),
             )
             return handler_input.response_builder.response
@@ -917,10 +952,13 @@ def _apply_live_actions(handler_input, player_id, actions, store):
             validate=False,
         )
         shared_store.set_rendered_stream(player_id, url)
-    if "pause" in after:
+    last_control = next(
+        (action for action in reversed(after) if action in ("pause", "resume")), None
+    )
+    if last_control == "pause":
         rb.add_directive(StopDirective())
         util.apl_set_paused(rb, True)
-    elif "resume" in after and not stream_changed:
+    elif last_control == "resume" and not stream_changed:
         url = store.get("streamUrl") or data.get_info().get("audioSources")
         if url:
             offset = util.get_resume_offset(_device_id_from(handler_input), url)
@@ -1028,7 +1066,7 @@ def _parse_seek_ms(value):
 
 
 def _apl_transport_pause(handler_input):
-    _sync_to_ma_unless_echo(handler_input, "pause")
+    _sync_to_ma_for_apl_transport(handler_input, "pause", "pause_apl")
     from ask_sdk_model.interfaces.audioplayer import StopDirective
 
     rb = handler_input.response_builder
@@ -1037,13 +1075,14 @@ def _apl_transport_pause(handler_input):
 
 
 def _apl_transport_play(handler_input):
-    _sync_to_ma_unless_echo(handler_input, "resume")
     device_id = _device_id_from(handler_input)
     rb = handler_input.response_builder
     url, _audio = _get_stream_url(handler_input.request_envelope.request)
     if not url:
+        _sync_to_ma_unless_echo(handler_input, "resume")
         util.apl_set_paused(rb, False)
         return
+    _sync_to_ma_for_apl_transport(handler_input, "resume", "resume_apl")
     util.play(
         url=url,
         offset=util.get_resume_offset(device_id, url),

@@ -1,8 +1,11 @@
 """Tests for APL rendering alongside native AudioPlayer playback (issue #191)."""
 
+import json
+
 import pytest
 import shared_store
-from skill import device_mapping, echo_position, ma_control, util
+from ask_sdk_core.response_helper import ResponseFactory
+from skill import apl, data, device_mapping, echo_position, ma_control, util
 from skill import lambda_function as handlers
 from test_live_page_contract import STREAM, _apl_event
 from test_playback import AUTH, event, invoke
@@ -20,7 +23,7 @@ def _commands(response):
     ]
 
 
-def _property(commands, prop, component_id="AudioPlayerState"):
+def _property(commands, prop, component_id="AudioPlayerRoot"):
     for command in commands:
         if (
             command.get("type") == "SetValue"
@@ -229,7 +232,9 @@ def test_progress_refresh_uses_echo_playback_state(
     assert _property(commands, "durationMs") == 210000
     assert _property(commands, "paused") is paused
     if paused:
-        assert _property(commands, "progressAnchor") == "${progressMs}"
+        assert (
+            _property(commands, "progressAnchor") == "${event.target.bind.progressMs}"
+        )
 
 
 def test_live_radio_renders_indeterminate_slider_and_hides_skip_controls(
@@ -248,3 +253,97 @@ def test_transport_handler_parses_seek_ms():
     assert handlers._parse_seek_ms("45000") == 45_000
     assert handlers._parse_seek_ms("-1") is None
     assert handlers._parse_seek_ms("bad") is None
+
+
+def test_refresh_commands_target_inflated_root_in_component_scope(monkeypatch):
+    """ExecuteCommands must target the surviving id and qualify local bindings."""
+    monkeypatch.setenv("ENABLE_APL", "true")
+    document = apl._load_apl_template()
+    root = document["layouts"]["AudioPlayer"]["item"][0]
+    # mainTemplate's id="AudioPlayerRoot" overrides an id on the inflated item.
+    assert "id" not in root
+    assert "AudioPlayerState" not in json.dumps(document)
+    bind_names = {entry["name"] for entry in root["bind"]}
+    assert {"durationMs", "liveStream", "audioControlType", "sliderType"} <= bind_names
+
+    def _find(node, node_type):
+        if isinstance(node, dict):
+            if node.get("type") == node_type:
+                yield node
+            for value in node.values():
+                yield from _find(value, node_type)
+        elif isinstance(node, list):
+            for item in node:
+                yield from _find(item, node_type)
+
+    slider = next(_find(document, "AlexaSlider"))
+    for key in ("onUpCommand", "onMoveCommand", "onDownCommand"):
+        for command in slider[key]:
+            if command["type"] == "SetValue":
+                assert command["componentId"] == "AudioPlayerRoot"
+
+    shared_store.set_ma(
+        {
+            "streamUrl": STREAM,
+            "title": "Song",
+            "durationMs": 210000,
+            "elapsedMs": 3000,
+        }
+    )
+    data.begin_request()
+    builder = ResponseFactory()
+    util.update_apl_metadata(builder)
+    commands = [
+        command
+        for directive in builder.response.directives
+        for command in getattr(directive, "commands", [])
+    ]
+    assert commands
+    for command in commands:
+        if command.get("componentId") == "AudioPlayerRoot":
+            for field in ("when", "value"):
+                expr = command.get(field)
+                if isinstance(expr, str) and expr.startswith("${"):
+                    assert "event.target.bind." in expr or expr == "${utcTime}"
+
+
+def test_transport_pause_and_play_swallow_ma_echoed_intents(
+    mapped_echo, recorded_commands, monkeypatch
+):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    shared_store.set_ma(
+        {"streamUrl": STREAM, "playerId": "Echo Dot 1", "title": "Song"}
+    )
+
+    pause = invoke(_apl_event(arguments=["Transport", "pause"]))
+    assert _directive_types(pause)[0] == "AudioPlayer.Stop"
+    assert invoke(event("IntentRequest", intent="AMAZON.PauseIntent")) == {}
+
+    play = invoke(_apl_event(arguments=["Transport", "play"]))
+    assert _directive_types(play)[0] == "Alexa.Presentation.APL.RenderDocument"
+    assert _directive_types(play)[1] == "AudioPlayer.Play"
+    assert invoke(event("IntentRequest", intent="AMAZON.ResumeIntent")) == {}
+    assert recorded_commands == [
+        ("Echo Dot 1", "pause", None),
+        ("Echo Dot 1", "resume", None),
+    ]
+
+
+def test_live_page_pending_actions_use_latest_pause_or_resume(mapped_echo, monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    shared_store.mark_page_live("Echo Dot 1")
+    shared_store.set_ma(
+        {"streamUrl": STREAM, "playerId": "Echo Dot 1", "title": "Song"}
+    )
+    shared_store.queue_live_action("Echo Dot 1", "pause")
+    shared_store.queue_live_action("Echo Dot 1", "resume")
+    response = invoke(_apl_event())
+    assert _directive_types(response)[:2] == [
+        "Alexa.Presentation.APL.RenderDocument",
+        "AudioPlayer.Play",
+    ]
+
+    shared_store.queue_live_action("Echo Dot 1", "resume")
+    shared_store.queue_live_action("Echo Dot 1", "pause")
+    response = invoke(_apl_event())
+    assert _directive_types(response)[0] == "AudioPlayer.Stop"

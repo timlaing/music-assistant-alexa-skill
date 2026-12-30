@@ -310,7 +310,7 @@ def test_pause_with_apl_stops_audioplayer_and_freezes_screen(monkeypatch):
     directive = _as_dict(response)["directives"][1]
     assert directive["token"] == "playbackToken"
     assert any(
-        c.get("componentId") == "AudioPlayerState" and c.get("property") == "paused"
+        c.get("componentId") == "AudioPlayerRoot" and c.get("property") == "paused"
         for c in directive["commands"]
     )
     assert response.should_end_session is False

@@ -124,10 +124,29 @@
       "item": [
         {
           "type": "Container",
-          "id": "AudioPlayerState",
           "height": "100vh",
           "width": "100vw",
           "bind": [
+            {
+              "name": "durationMs",
+              "type": "number",
+              "value": "${durationMs}"
+            },
+            {
+              "name": "liveStream",
+              "type": "boolean",
+              "value": "${liveStream}"
+            },
+            {
+              "name": "audioControlType",
+              "type": "string",
+              "value": "${audioControlType}"
+            },
+            {
+              "name": "sliderType",
+              "type": "string",
+              "value": "${sliderType}"
+            },
             {
               "name": "sliderThumbPosition",
               "type": "number",
@@ -357,21 +376,21 @@
                                 {
                                   "type": "SetValue",
                                   "when": "${!liveStream}",
-                                  "componentId": "AudioPlayerState",
+                                  "componentId": "AudioPlayerRoot",
                                   "property": "progressAnchor",
                                   "value": "${sliderThumbPosition}"
                                 },
                                 {
                                   "type": "SetValue",
                                   "when": "${!liveStream}",
-                                  "componentId": "AudioPlayerState",
+                                  "componentId": "AudioPlayerRoot",
                                   "property": "anchorTime",
                                   "value": "${utcTime}"
                                 },
                                 {
                                   "type": "SetValue",
                                   "when": "${!liveStream}",
-                                  "componentId": "AudioPlayerState",
+                                  "componentId": "AudioPlayerRoot",
                                   "property": "sliderActive",
                                   "value": false
                                 },
@@ -388,7 +407,7 @@
                               "onMoveCommand": [
                                 {
                                   "type": "SetValue",
-                                  "componentId": "AudioPlayerState",
+                                  "componentId": "AudioPlayerRoot",
                                   "property": "sliderActive",
                                   "value": true
                                 }
@@ -396,7 +415,7 @@
                               "onDownCommand": [
                                 {
                                   "type": "SetValue",
-                                  "componentId": "AudioPlayerState",
+                                  "componentId": "AudioPlayerRoot",
                                   "property": "sliderActive",
                                   "value": true
                                 }

@@ -29,13 +29,21 @@ def apl_enabled():
     return get_setting("ENABLE_APL", "false").lower() in ("true", "1", "yes")
 
 
-# APL binding expressions shared by document rendering and refresh commands.
-_APL_PAUSED = "${paused}"
-_APL_NOT_PAUSED = "${!paused}"
-_APL_PROGRESS_MS = "${progressMs}"
+# APL expressions for ExecuteCommands directives. Commands sent from the skill
+# evaluate `value`/`when` in the document context, so local bindings on the
+# inflated root component must be read through `event.target.bind`.
+_APL_PAUSED = "${event.target.bind.paused}"
+_APL_NOT_PAUSED = "${!event.target.bind.paused}"
+_APL_PROGRESS_MS = "${event.target.bind.progressMs}"
 _APL_UTC_TIME = "${utcTime}"
-_APL_STAGE_GUARD = "${!paused || incomingQueueItemId != acceptedQueueItemId}"
-_APL_REANCHOR_WHEN = "${timingStamp != lastTimingStamp}"
+_APL_STAGE_GUARD = (
+    "${!event.target.bind.paused || "
+    "event.target.bind.incomingQueueItemId != event.target.bind.acceptedQueueItemId}"
+)
+_APL_REANCHOR_WHEN = (
+    "${event.target.bind.timingStamp != event.target.bind.lastTimingStamp}"
+)
+_APL_ROOT = "AudioPlayerRoot"
 _APL_TRANSPORT_BUTTONS = (
     "playPauseToggleButtonId",
     "livePlayPauseToggleButtonId",
@@ -43,7 +51,7 @@ _APL_TRANSPORT_BUTTONS = (
 )
 
 
-def _apl_set(prop, value, when=None, component_id="AudioPlayerState"):
+def _apl_set(prop, value, when=None, component_id=_APL_ROOT):
     command = {
         "type": "SetValue",
         "componentId": component_id,
@@ -587,12 +595,28 @@ def _apl_timing_commands(info, player_id=None):
         commands.extend(_apl_paused_commands(paused))
     commands.extend(
         [
-            _apl_set("elapsedMs", "${incomingElapsedMs}", when=_APL_STAGE_GUARD),
-            _apl_set("timingStamp", "${incomingTimingStamp}", when=_APL_STAGE_GUARD),
-            _apl_set("acceptedQueueItemId", "${incomingQueueItemId}"),
-            _apl_set("progressAnchor", "${timingAnchor}", when=_APL_REANCHOR_WHEN),
+            _apl_set(
+                "elapsedMs",
+                "${event.target.bind.incomingElapsedMs}",
+                when=_APL_STAGE_GUARD,
+            ),
+            _apl_set(
+                "timingStamp",
+                "${event.target.bind.incomingTimingStamp}",
+                when=_APL_STAGE_GUARD,
+            ),
+            _apl_set("acceptedQueueItemId", "${event.target.bind.incomingQueueItemId}"),
+            _apl_set(
+                "progressAnchor",
+                "${event.target.bind.timingAnchor}",
+                when=_APL_REANCHOR_WHEN,
+            ),
             _apl_set("anchorTime", _APL_UTC_TIME, when=_APL_REANCHOR_WHEN),
-            _apl_set("lastTimingStamp", "${timingStamp}", when=_APL_REANCHOR_WHEN),
+            _apl_set(
+                "lastTimingStamp",
+                "${event.target.bind.timingStamp}",
+                when=_APL_REANCHOR_WHEN,
+            ),
         ]
     )
     return commands
