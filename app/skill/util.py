@@ -6,11 +6,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 import requests
 from app_settings import get_setting
-from ask_sdk_model.interfaces.alexa.presentation.apl import (
-    ControlMediaCommand,
-    ExecuteCommandsDirective,
-    MediaCommandType,
-)
+from ask_sdk_model.interfaces.alexa.presentation.apl import ExecuteCommandsDirective
 from ask_sdk_model.interfaces.audioplayer import (
     AudioItem,
     AudioItemMetadata,
@@ -31,6 +27,47 @@ from .apl import add_apl
 
 def apl_enabled():
     return get_setting("ENABLE_APL", "false").lower() in ("true", "1", "yes")
+
+
+# APL binding expressions shared by document rendering and refresh commands.
+_APL_PAUSED = "${paused}"
+_APL_NOT_PAUSED = "${!paused}"
+_APL_PROGRESS_MS = "${progressMs}"
+_APL_UTC_TIME = "${utcTime}"
+_APL_STAGE_GUARD = "${!paused || incomingQueueItemId != acceptedQueueItemId}"
+_APL_REANCHOR_WHEN = "${timingStamp != lastTimingStamp}"
+_APL_TRANSPORT_BUTTONS = (
+    "playPauseToggleButtonId",
+    "livePlayPauseToggleButtonId",
+    "indeterminatePlayPauseToggleButtonId",
+)
+
+
+def _apl_set(prop, value, when=None, component_id="AudioPlayerState"):
+    command = {
+        "type": "SetValue",
+        "componentId": component_id,
+        "property": prop,
+        "value": value,
+    }
+    if when:
+        command["when"] = when
+    return command
+
+
+def _apl_paused_commands(paused):
+    """Freeze or resume the local progress clock on a pause-state transition."""
+    paused = bool(paused)
+    if paused:
+        return [
+            _apl_set("progressAnchor", _APL_PROGRESS_MS, when=_APL_NOT_PAUSED),
+            _apl_set("paused", True),
+        ]
+    return [
+        _apl_set("progressAnchor", _APL_PROGRESS_MS, when=_APL_PAUSED),
+        _apl_set("anchorTime", _APL_UTC_TIME, when=_APL_PAUSED),
+        _apl_set("paused", False),
+    ]
 
 
 # Last known playback-stopped position per device, so Resume can continue
@@ -270,6 +307,25 @@ def _validated_stream_url(url, response_builder, validate=True):
     return url, None
 
 
+def _add_play_directive(response_builder, url, offset):
+    """Emit AudioPlayer.Play with the current now-playing metadata."""
+    metadata = _now_playing_metadata()
+    response_builder.add_directive(
+        PlayDirective(
+            play_behavior=PlayBehavior.REPLACE_ALL,
+            audio_item=AudioItem(
+                stream=Stream(
+                    token=url,
+                    url=url,
+                    offset_in_milliseconds=offset,
+                    expected_previous_token=None,
+                ),
+                metadata=metadata,
+            ),
+        )
+    )
+
+
 def play(
     url,
     offset,
@@ -279,29 +335,16 @@ def play(
     validate=True,
     device_id=None,
 ):
+    url, error = _validated_stream_url(url, response_builder, validate=validate)
+    if error is not None:
+        return error
+    # RenderDocument and AudioPlayer.Play go together when APL is enabled:
+    # the screen shows artwork/progress while native AudioPlayer streams MA's
+    # audio (no hidden APL Video/ExoPlayer path).
     if supports_apl and apl_enabled():
         add_apl(response_builder, device_id=device_id)
-    else:
-        url, error = _validated_stream_url(url, response_builder, validate=validate)
-        if error is not None:
-            return error
-
-        metadata = _now_playing_metadata()
-        response_builder.add_directive(
-            PlayDirective(
-                play_behavior=PlayBehavior.REPLACE_ALL,
-                audio_item=AudioItem(
-                    stream=Stream(
-                        token=url,
-                        url=url,
-                        offset_in_milliseconds=offset,
-                        expected_previous_token=None,
-                    ),
-                    metadata=metadata,
-                ),
-            )
-        )
-        response_builder.set_should_end_session(True)
+    _add_play_directive(response_builder, url, offset)
+    response_builder.set_should_end_session(True)
 
     if text:
         response_builder.speak(text)
@@ -369,6 +412,7 @@ def play_later(url, response_builder, expected_previous_token=None):
 
 def stop(text, response_builder):
     response_builder.add_directive(StopDirective())
+    apl_set_paused(response_builder, True)
 
     if text:
         response_builder.speak(text)
@@ -437,17 +481,19 @@ def pause(
                     )
                 except Exception:
                     logging.exception("Failed to re-render APL on session new")
-                response_builder.set_should_end_session(False)
-            else:
-                cmd = ControlMediaCommand(
-                    command=MediaCommandType.pause, component_id="videoPlayer"
-                )
-                response_builder.add_directive(
-                    ExecuteCommandsDirective(commands=[cmd], token="playbackToken")
-                ).set_should_end_session(False)
-        except Exception:
-            logging.exception("Failed to add APL pause command; falling back to Stop")
+                    return response_builder.set_should_end_session(False).response
             response_builder.add_directive(StopDirective())
+            apl_set_paused(response_builder, True)
+            response_builder.set_should_end_session(False)
+        except Exception:
+            logging.exception(
+                "Failed to pause AudioPlayer / update APL; falling back to Stop"
+            )
+            if not any(
+                isinstance(d, StopDirective)
+                for d in response_builder.response.directives
+            ):
+                response_builder.add_directive(StopDirective())
             response_builder.set_should_end_session(True)
     else:
         response_builder.add_directive(StopDirective())
@@ -466,73 +512,93 @@ def clear(response_builder):
     return response_builder.response
 
 
-def _apl_timing_commands(info):
-    """Commands that refresh the slider from MA's track timing, without resetting its clock.
+_ECHO_ACTIVITIES = ("PLAYING", "PAUSED", "STOPPED", "FINISHED")
+_PAUSED_ACTIVITIES = ("PAUSED", "STOPPED", "FINISHED")
 
-    The APL document re-anchors its local progress clock in onTimeUpdate when
-    timingStamp changes (a new MA push), so unchanged refreshes leave progress alone.
-    videoTotalValue is derived in the document from durationMs, liveStream and the
-    media-reported total so refreshes never clear a bounded fallback duration.
+
+def _current_echo_report(player_id):
+    """Return the Echo's current AudioPlayer report, or None."""
+    if not player_id:
+        return None
+    from skill import echo_position
+
+    report = echo_position.report(player_id)
+    if report.get("current") and report.get("activity") in _ECHO_ACTIVITIES:
+        return report
+    return None
+
+
+def _echo_fallback_timing(report, paused):
+    """Return (elapsedMs, ageMs) from the Echo report, or (None, None)."""
+    offset = report.get("offsetMs")
+    if (
+        isinstance(offset, (int, float))
+        and not isinstance(offset, bool)
+        and offset >= 0
+    ):
+        age = 0 if paused else int((report.get("ageSeconds") or 0) * 1000)
+        return int(offset), age
+    return None, None
+
+
+def _apl_echo_timing(info, player_id, duration, live_stream):
+    """Return (paused, elapsedMs, timingAgeMs) from MA timing and Echo state."""
+    elapsed = info.get("elapsedMs") or 0
+    timing_age = info.get("timingAgeMs") or 0
+    report = _current_echo_report(player_id)
+    if report is None:
+        return None, elapsed, timing_age
+    paused = report["activity"] in _PAUSED_ACTIVITIES
+    if not info.get("hasElapsedSample") and not (duration > 0 and live_stream):
+        echo_elapsed, echo_age = _echo_fallback_timing(report, paused)
+        if echo_elapsed is not None:
+            elapsed, timing_age = echo_elapsed, echo_age
+    return paused, elapsed, timing_age
+
+
+def _apl_timing_commands(info, player_id=None):
+    """Commands that drive the APL slider from MA timing and /alexa/playback-state.
+
+    Only a changed timingStamp re-anchors the local progress clock, so unchanged
+    refreshes leave progress alone. Echo AudioPlayer state supplies the paused
+    flag and a fallback position when MA has not pushed an elapsed sample.
     """
     if "durationMs" not in info and "elapsedMs" not in info:
         return []
     duration = info.get("durationMs") or 0
-    elapsed = info.get("elapsedMs") or 0
     live_stream = bool(info.get("liveStream"))
-    return [
-        {
-            "type": "SetValue",
-            "componentId": "AudioPlayerRoot",
-            "property": "durationMs",
-            "value": duration,
-        },
-        {
-            "type": "SetValue",
-            "componentId": "AudioPlayerRoot",
-            "property": "incomingElapsedMs",
-            # Staged for component-side acceptance against the live paused state.
-            "value": elapsed,
-        },
-        {
-            "type": "SetValue",
-            "componentId": "AudioPlayerRoot",
-            "property": "timingAgeMs",
-            "value": info.get("timingAgeMs") or 0,
-        },
-        {
-            "type": "SetValue",
-            "componentId": "AudioPlayerRoot",
-            "property": "incomingTimingStamp",
-            "value": info.get("timingStamp") or 0,
-        },
-        {
-            "type": "SetValue",
-            "componentId": "AudioPlayerRoot",
-            "property": "incomingQueueItemId",
-            "value": info.get("queueItemId") or "",
-        },
-        {
-            "type": "SetValue",
-            "componentId": "AudioPlayerRoot",
-            "property": "liveStream",
-            "value": live_stream,
-        },
-        {
-            "type": "SetValue",
-            "componentId": "AudioPlayerRoot",
-            "property": "audioControlType",
-            "value": "none" if live_stream else info.get("audioControlType") or "skip",
-        },
-        {
-            "type": "SetValue",
-            "componentId": "AudioPlayerRoot",
-            "property": "sliderType",
-            "value": data._slider_type(live_stream, duration),
-        },
+    paused, elapsed, timing_age = _apl_echo_timing(
+        info, player_id, duration, live_stream
+    )
+    commands = [
+        _apl_set("durationMs", duration),
+        _apl_set("incomingElapsedMs", elapsed),
+        _apl_set("timingAgeMs", timing_age),
+        _apl_set("incomingTimingStamp", info.get("timingStamp") or 0),
+        _apl_set("incomingQueueItemId", info.get("queueItemId") or ""),
+        _apl_set("liveStream", live_stream),
+        _apl_set(
+            "audioControlType",
+            "none" if live_stream else info.get("audioControlType") or "skip",
+        ),
+        _apl_set("sliderType", data._slider_type(live_stream, duration)),
     ]
+    if paused is not None:
+        commands.extend(_apl_paused_commands(paused))
+    commands.extend(
+        [
+            _apl_set("elapsedMs", "${incomingElapsedMs}", when=_APL_STAGE_GUARD),
+            _apl_set("timingStamp", "${incomingTimingStamp}", when=_APL_STAGE_GUARD),
+            _apl_set("acceptedQueueItemId", "${incomingQueueItemId}"),
+            _apl_set("progressAnchor", "${timingAnchor}", when=_APL_REANCHOR_WHEN),
+            _apl_set("anchorTime", _APL_UTC_TIME, when=_APL_REANCHOR_WHEN),
+            _apl_set("lastTimingStamp", "${timingStamp}", when=_APL_REANCHOR_WHEN),
+        ]
+    )
+    return commands
 
 
-def update_apl_metadata(response_builder, metadata_info=None):
+def update_apl_metadata(response_builder, metadata_info=None, player_id=None):
     """Update the APL document with the latest metadata without interrupting playback.
 
     This function sends ExecuteCommands directives to update only the text, image and
@@ -608,13 +674,11 @@ def update_apl_metadata(response_builder, metadata_info=None):
             ]
         )
 
-        commands.extend(_apl_timing_commands(info))
+        commands.extend(_apl_timing_commands(info, player_id))
 
         # Send ExecuteCommands directive if we have any commands
         if commands:
-            response_builder.add_directive(
-                ExecuteCommandsDirective(commands=commands, token="playbackToken")
-            )
+            add_apl_commands(response_builder, commands)
         else:
             logging.warning("No SetValue commands generated - no metadata to update")
 
@@ -639,8 +703,6 @@ def schedule_apl_refresh(response_builder, delay_ms=1000):
             },
         ]
 
-        response_builder.add_directive(
-            ExecuteCommandsDirective(commands=commands, token="playbackToken")
-        )
+        add_apl_commands(response_builder, commands)
     except Exception:
         logging.exception("Error while scheduling APL refresh")

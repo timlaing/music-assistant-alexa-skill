@@ -46,7 +46,7 @@ def test_expired_echo_marker_is_not_an_echo(monkeypatch):
 
 def test_send_player_command_rejects_unknown_command():
     with pytest.raises(ValueError, match="Unsupported MA command"):
-        ma_control.send_player_command("player", "seek")
+        ma_control.send_player_command("player", "bogus")
 
 
 def test_send_command_rejects_unknown_command(monkeypatch):
@@ -54,9 +54,35 @@ def test_send_command_rejects_unknown_command(monkeypatch):
     monkeypatch.setattr(
         ma_control, "MusicAssistantClient", _fake_client_context(client)
     )
-    command = ma_control._send_command("http://ma:8095", "tok", "player", "seek")
+    command = ma_control._send_command("http://ma:8095", "tok", "player", "bogus")
     with pytest.raises(ValueError, match="Unsupported MA command"):
         asyncio.run(command)
+
+
+@pytest.mark.parametrize("position_ms", [None, -1, "12000", True, float("inf")])
+def test_send_player_command_rejects_bad_seek_position(position_ms):
+    with pytest.raises(ValueError, match="non-negative seek position"):
+        ma_control.send_player_command("player", "seek", position_ms=position_ms)
+
+
+def test_send_command_seek_converts_ms_to_seconds(monkeypatch):
+    client = SimpleNamespace(
+        player_queues=SimpleNamespace(
+            get_active_queue=AsyncMock(
+                return_value=SimpleNamespace(queue_id="queue-1")
+            ),
+            seek=AsyncMock(),
+        )
+    )
+    monkeypatch.setattr(
+        ma_control, "MusicAssistantClient", _fake_client_context(client)
+    )
+    asyncio.run(
+        ma_control._send_command(
+            "http://ma:8095", "tok", "player", "seek", position_ms=45_500
+        )
+    )
+    client.player_queues.seek.assert_awaited_once_with("queue-1", 45.5)
 
 
 def test_send_player_command_success(monkeypatch):

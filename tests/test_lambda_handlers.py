@@ -190,7 +190,11 @@ def test_pause_intent_new_apl_session_renders_document(monkeypatch):
             session_new=True,
         )
     )
-    assert _directive_types(response) == ["Alexa.Presentation.APL.RenderDocument"]
+    assert _directive_types(response) == [
+        "Alexa.Presentation.APL.RenderDocument",
+        "AudioPlayer.Stop",
+        "Alexa.Presentation.APL.ExecuteCommands",
+    ]
     assert response["shouldEndSession"] is False
 
 
@@ -291,17 +295,12 @@ def test_apl_user_event_refresh_adds_update_and_schedules_next(monkeypatch):
     push_stream()
     response = invoke(_user_event())
     assert "shouldEndSession" not in response
-    # SetValue metadata update + scheduled Idle/SendEvent refresh.
-    assert _directive_types(response) == [
-        "Alexa.Presentation.APL.ExecuteCommands",
-        "Alexa.Presentation.APL.ExecuteCommands",
-    ]
-    first_commands = response["directives"][0]["commands"]
-    assert any(c.get("componentId") == "Audio_PrimaryText" for c in first_commands)
-    assert response["directives"][1]["commands"][0] == {
-        "type": "Idle",
-        "delay": 1000,
-    }
+    # SetValue metadata update + scheduled Idle/SendEvent refresh in one directive.
+    assert _directive_types(response) == ["Alexa.Presentation.APL.ExecuteCommands"]
+    commands = response["directives"][0]["commands"]
+    assert any(c.get("componentId") == "Audio_PrimaryText" for c in commands)
+    assert commands[-2] == {"type": "Idle", "delay": 1000}
+    assert commands[-1]["type"] == "SendEvent"
 
 
 def test_apl_user_event_without_metadata_keeps_session_open(monkeypatch):

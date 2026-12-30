@@ -26,20 +26,14 @@ def _load_apl_template():
 
 
 def _set_autoplay(apl_document, autoplay):
-    try:
-        video_component = apl_document["layouts"]["AudioPlayer"]["item"][0]["items"][2][
-            "items"
-        ][1]["items"][0]
-        video_component["autoplay"] = autoplay
-    except (KeyError, IndexError):
-        logging.debug("Could not set video autoplay in APL template")
+    """Keep the transport control icons in sync with AudioPlayer's paused state."""
     try:
         slider_container = apl_document["layouts"]["AudioPlayer"]["item"][0]["items"][
             2
         ]["items"][1]["items"]
-        slider_container[1]["items"][0]["item"][1]["autoplay"] = autoplay
-        slider_container[1]["items"][0]["item"][2]["autoplay"] = autoplay
-        slider_container[3]["items"][1]["autoplay"] = autoplay
+        slider_container[0]["items"][0]["item"][1]["autoplay"] = autoplay
+        slider_container[0]["items"][0]["item"][2]["autoplay"] = autoplay
+        slider_container[2]["items"][1]["autoplay"] = autoplay
     except (KeyError, IndexError):
         logging.debug("Could not set transport autoplay in APL template")
 
@@ -87,6 +81,7 @@ def _template_values(metadata, start_paused, paused_offset_ms):
         "incomingTimingStamp": stamp,
         "incomingQueueItemId": queue_item,
         "timingStamp": stamp,
+        "hasElapsedSample": bool(metadata.get("hasElapsedSample")),
         "liveStream": live_stream,
         # Live/radio has no queue to skip; play/pause stays available.
         "audioControlType": "none" if live_stream else "skip",

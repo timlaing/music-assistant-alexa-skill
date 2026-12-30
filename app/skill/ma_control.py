@@ -37,7 +37,15 @@ from . import playback_requests
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_COMMANDS = ("next", "previous", "start_over", "pause", "stop", "resume")
+SUPPORTED_COMMANDS = (
+    "next",
+    "previous",
+    "start_over",
+    "pause",
+    "stop",
+    "resume",
+    "seek",
+)
 # Seconds a command waits for a background write to the same player.
 COMMAND_LOCK_WAIT = 2
 
@@ -147,12 +155,26 @@ async def _play_relative_index(client, player_id, offset):
     await client.player_queues.play_index(queue.queue_id, target_index)
 
 
-async def _send_command(server_url, token, player_id, command):
+async def _send_command(server_url, token, player_id, command, position_ms=None):
     async with (
         aiohttp.ClientSession() as session,
         MusicAssistantClient(server_url, session, token=token) as client,
     ):
-        if command == "next":
+        if command == "seek":
+            queue = await client.player_queues.get_active_queue(player_id)
+            if queue is None:
+                raise ValueError(f"No active queue for player {player_id}")
+            if (
+                not isinstance(position_ms, (int, float))
+                or isinstance(position_ms, bool)
+                or not math.isfinite(position_ms)
+                or position_ms < 0
+            ):
+                raise ValueError("A non-negative seek position is required")
+            await client.player_queues.seek(
+                queue.queue_id, max(0, position_ms) / 1000.0
+            )
+        elif command == "next":
             queue = await client.player_queues.get_active_queue(player_id)
             if not await _seek_relative_chapter(client, queue, 1):
                 await client.players.next_track(player_id)
@@ -224,14 +246,22 @@ def list_ma_players():
     return players
 
 
-def send_player_command(player_id, command):
+def send_player_command(player_id, command, position_ms=None):
     """Send a command to a Music Assistant player. Returns True on success.
 
     This opens a short-lived connection per call; commands are infrequent
-    (voice-triggered), so the connection overhead is not a concern here.
+    (voice-triggered or APL touch events), so the connection overhead is not a
+    concern here. ``seek`` requires ``position_ms`` (track-relative position).
     """
     if command not in SUPPORTED_COMMANDS:
         raise ValueError(f"Unsupported MA command: {command}")
+    if command == "seek" and (
+        not isinstance(position_ms, (int, float))
+        or isinstance(position_ms, bool)
+        or not math.isfinite(position_ms)
+        or position_ms < 0
+    ):
+        raise ValueError("A non-negative seek position is required")
 
     server_url = get_env_secret("MA_API_URL")
     token = get_env_secret("MA_API_TOKEN")
@@ -245,7 +275,10 @@ def send_player_command(player_id, command):
     # 8 s for the answer; the command has superseded that start, so go ahead.
     locked = lock.acquire(timeout=COMMAND_LOCK_WAIT)
     try:
-        asyncio.run(_send_command(server_url, token, player_id, command))
+        args = (server_url, token, player_id, command)
+        if command == "seek":
+            args += (position_ms,)
+        asyncio.run(_send_command(*args))
         return True
     except (CannotConnect, ConnectionFailed, InvalidServerVersion):
         # Do not log the MA server URL or exception detail: they can carry

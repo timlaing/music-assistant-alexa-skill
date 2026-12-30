@@ -21,13 +21,8 @@ def _apl_event(device="echo-1", arguments=None, components=None):
     return payload
 
 
-def _control_media(response):
-    return [
-        command
-        for directive in response.get("directives", [])
-        for command in directive.get("commands", [])
-        if command.get("type") == "ControlMedia"
-    ]
+def _directive_types(response):
+    return [directive.get("type") for directive in response.get("directives", [])]
 
 
 def test_push_url_reports_page_live_and_queues_a_new_stream(client):
@@ -253,33 +248,48 @@ def test_full_live_page_flow(client, monkeypatch):
     assert pushed.json["pageLive"] is True
     assert shared_store._pending["Echo Dot 1"] == ["stream"]
 
-    # The next refresh re-renders the APL document with the pushed stream.
+    # The next refresh re-renders the APL document and starts AudioPlayer.Play
+    # with the pushed stream in the same response.
     response = invoke(_apl_event())
     rendered = json.dumps(response["directives"])
-    assert response["directives"][0]["type"] == "Alexa.Presentation.APL.RenderDocument"
+    assert _directive_types(response) == [
+        "Alexa.Presentation.APL.RenderDocument",
+        "AudioPlayer.Play",
+    ]
     assert "Live Song" in rendered
     assert OTHER_STREAM in rendered
+    assert response["directives"][1]["audioItem"]["stream"]["url"] == OTHER_STREAM
     assert shared_store._rendered_stream["Echo Dot 1"] == OTHER_STREAM
     assert shared_store.pop_pending("Echo Dot 1") == []
 
-    # /ma/control pause and resume reach the screen on the next refresh.
-    for command, expected in (("pause", "pause"), ("resume", "play")):
-        controlled = client.post(
-            "/ma/control",
-            json={
-                "playerId": "Echo Dot 1",
-                "command": command,
-                "canSkipSpeech": True,
-            },
-            headers=AUTH,
-        )
-        assert controlled.json == {"pageLive": True}
-        media = _control_media(invoke(_apl_event()))
-        assert media[-1] == {
-            "type": "ControlMedia",
-            "componentId": "videoPlayer",
-            "command": expected,
-        }
+    # /ma/control pause and resume control AudioPlayer on the next refresh.
+    controlled = client.post(
+        "/ma/control",
+        json={"playerId": "Echo Dot 1", "command": "pause", "canSkipSpeech": True},
+        headers=AUTH,
+    )
+    assert controlled.json == {"pageLive": True}
+    response = invoke(_apl_event())
+    assert _directive_types(response)[:2] == [
+        "AudioPlayer.Stop",
+        "Alexa.Presentation.APL.ExecuteCommands",
+    ]
+    assert any(
+        c.get("property") == "paused" and c.get("value") is True
+        for c in response["directives"][1]["commands"]
+    )
+
+    controlled = client.post(
+        "/ma/control",
+        json={"playerId": "Echo Dot 1", "command": "resume", "canSkipSpeech": True},
+        headers=AUTH,
+    )
+    assert controlled.json == {"pageLive": True}
+    response = invoke(_apl_event())
+    assert _directive_types(response)[:2] == [
+        "Alexa.Presentation.APL.RenderDocument",
+        "AudioPlayer.Play",
+    ]
 
 
 def test_live_page_heartbeat_is_scoped_to_the_requesting_player(client):

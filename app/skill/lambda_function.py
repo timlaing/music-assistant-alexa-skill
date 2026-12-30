@@ -2,6 +2,7 @@
 
 import gettext
 import logging
+import math
 import os
 import re
 import time
@@ -33,6 +34,7 @@ logger.setLevel(logging.INFO)
 
 # Repeated log-record component label, kept as a constant.
 COMPONENT_UI_WEB = "UI/Web"
+_APL_USER_EVENT = "Alexa.Presentation.APL.UserEvent"
 
 
 def _sanitize_log_value(value, limit=128):
@@ -895,8 +897,8 @@ def _record_screen_report(player_id, components, stream_url, info=None):
 
 
 def _apply_live_actions(handler_input, player_id, actions, store):
-    """Apply MA's pending stream / pause / resume actions to the APL screen."""
-    from ask_sdk_model.interfaces.alexa.presentation.apl import ExecuteCommandsDirective
+    """Apply MA's pending stream / pause / resume actions to AudioPlayer + APL."""
+    from ask_sdk_model.interfaces.audioplayer import StopDirective
 
     rb = handler_input.response_builder
     stream_changed = "stream" in actions and bool(store.get("streamUrl"))
@@ -905,21 +907,33 @@ def _apply_live_actions(handler_input, player_id, actions, store):
         url = store["streamUrl"]
         after = actions[actions.index("stream") + 1 :]
         data.select_stream(store)
-        util.play(url=url, offset=0, text=None, response_builder=rb, supports_apl=True)
-        shared_store.set_rendered_stream(player_id, url)
-    media = [
-        {
-            "type": "ControlMedia",
-            "componentId": "videoPlayer",
-            "command": "pause" if action == "pause" else "play",
-        }
-        for action in after
-        if action in ("pause", "resume")
-    ]
-    if media:
-        rb.add_directive(
-            ExecuteCommandsDirective(commands=media[-1:], token="playbackToken")
+        # util.play() emits RenderDocument + AudioPlayer.Play together.
+        util.play(
+            url=url,
+            offset=0,
+            text=None,
+            response_builder=rb,
+            supports_apl=True,
+            validate=False,
         )
+        shared_store.set_rendered_stream(player_id, url)
+    if "pause" in after:
+        rb.add_directive(StopDirective())
+        util.apl_set_paused(rb, True)
+    elif "resume" in after and not stream_changed:
+        url = store.get("streamUrl") or data.get_info().get("audioSources")
+        if url:
+            offset = util.get_resume_offset(_device_id_from(handler_input), url)
+            util.play(
+                url=url,
+                offset=offset,
+                text=None,
+                response_builder=rb,
+                supports_apl=True,
+                validate=False,
+            )
+        else:
+            util.apl_set_paused(rb, False)
     if not stream_changed:
         util.schedule_apl_refresh(rb)
     return rb.set_should_end_session(None).response
@@ -946,7 +960,7 @@ class APLUserEventHandler(AbstractRequestHandler):
     """Handle the metadata refresh and live-page heartbeat from the APL screen."""
 
     def can_handle(self, handler_input):
-        if not is_request_type("Alexa.Presentation.APL.UserEvent")(handler_input):
+        if not is_request_type(_APL_USER_EVENT)(handler_input):
             return False
         arguments = getattr(handler_input.request_envelope.request, "arguments", None)
         return bool(
@@ -988,7 +1002,7 @@ class APLUserEventHandler(AbstractRequestHandler):
             logger.warning("No audio sources available for metadata refresh")
         elif changed:
             try:
-                util.update_apl_metadata(rb, metadata_info=info)
+                util.update_apl_metadata(rb, metadata_info=info, player_id=player_id)
                 logger.info("APL metadata update directive added to response")
             except Exception:
                 logger.exception("Failed to update APL metadata")
@@ -1001,6 +1015,93 @@ class APLUserEventHandler(AbstractRequestHandler):
         # Leave shouldEndSession unset to allow continued UserEvents.
         # Unset, not False: False opens the mic on every refresh and ducks the
         # music; the APL page keeps the session alive by itself.
+        return rb.set_should_end_session(None).response
+
+
+def _parse_seek_ms(value):
+    """Return a finite, non-negative seek position in ms, or None."""
+    try:
+        ms = float(value)
+    except (TypeError, ValueError):
+        return None
+    return int(ms) if math.isfinite(ms) and ms >= 0 else None
+
+
+def _apl_transport_pause(handler_input):
+    _sync_to_ma_unless_echo(handler_input, "pause")
+    from ask_sdk_model.interfaces.audioplayer import StopDirective
+
+    rb = handler_input.response_builder
+    rb.add_directive(StopDirective())
+    util.apl_set_paused(rb, True)
+
+
+def _apl_transport_play(handler_input):
+    _sync_to_ma_unless_echo(handler_input, "resume")
+    device_id = _device_id_from(handler_input)
+    rb = handler_input.response_builder
+    url, _audio = _get_stream_url(handler_input.request_envelope.request)
+    if not url:
+        util.apl_set_paused(rb, False)
+        return
+    util.play(
+        url=url,
+        offset=util.get_resume_offset(device_id, url),
+        text=None,
+        response_builder=rb,
+        supports_apl=True,
+        validate=False,
+    )
+
+
+def _apl_transport_skip(handler_input, command):
+    player_id = device_mapping.get_player_for_device(_device_id_from(handler_input))
+    if player_id and not ma_control.send_player_command(player_id, command):
+        logger.warning("Failed to send %s to MA player %s", command, player_id)
+    util.apl_set_paused(handler_input.response_builder, False)
+
+
+def _apl_transport_seek(handler_input, value):
+    player_id = device_mapping.get_player_for_device(_device_id_from(handler_input))
+    position_ms = _parse_seek_ms(value)
+    if player_id and position_ms is not None:
+        if not ma_control.send_player_command(
+            player_id, "seek", position_ms=position_ms
+        ):
+            logger.warning("Failed to seek MA player %s", player_id)
+        util.apl_set_paused(handler_input.response_builder, False)
+
+
+class APLTransportEventHandler(AbstractRequestHandler):
+    """Handle play/pause/skip/seek SendEvent UserEvents from the APL screen."""
+
+    def can_handle(self, handler_input):
+        if not is_request_type(_APL_USER_EVENT)(handler_input):
+            return False
+        arguments = getattr(handler_input.request_envelope.request, "arguments", None)
+        return bool(
+            isinstance(arguments, list) and arguments and arguments[0] == "Transport"
+        )
+
+    def handle(self, handler_input):
+        logger.info("In APLTransportEventHandler")
+        args = handler_input.request_envelope.request.arguments
+        command = args[1] if len(args) > 1 else None
+        if command == "pause":
+            _apl_transport_pause(handler_input)
+        elif command == "play":
+            _apl_transport_play(handler_input)
+        elif command in ("next", "previous"):
+            _apl_transport_skip(handler_input, command)
+        elif command == "seek":
+            _apl_transport_seek(handler_input, args[2] if len(args) > 2 else None)
+        else:
+            logger.warning(
+                "Unsupported APL transport command: %s",
+                _sanitize_log_value(command),
+            )
+        rb = handler_input.response_builder
+        util.schedule_apl_refresh(rb)
         return rb.set_should_end_session(None).response
 
 
@@ -1161,7 +1262,7 @@ class RequestLogger(AbstractRequestInterceptor):
         try:
             req_type = getattr(request, "object_type", type(request).__name__)
             # Skip noisy APL UserEvent logs.
-            if req_type == "Alexa.Presentation.APL.UserEvent":
+            if req_type == _APL_USER_EVENT:
                 return
 
             # If this is an IntentRequest, log intent name and slots
@@ -1256,6 +1357,7 @@ sb.add_request_handler(PlayCommandHandler())
 sb.add_request_handler(HelpIntentHandler())
 sb.add_request_handler(ExceptionEncounteredHandler())
 sb.add_request_handler(APLUserEventHandler())
+sb.add_request_handler(APLTransportEventHandler())
 sb.add_request_handler(UnhandledIntentHandler())
 sb.add_request_handler(NextOrPreviousIntentHandler())
 sb.add_request_handler(NextOrPreviousCommandHandler())

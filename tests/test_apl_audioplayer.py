@@ -1,0 +1,250 @@
+"""Tests for APL rendering alongside native AudioPlayer playback (issue #191)."""
+
+import pytest
+import shared_store
+from skill import device_mapping, echo_position, ma_control, util
+from skill import lambda_function as handlers
+from test_live_page_contract import STREAM, _apl_event
+from test_playback import AUTH, event, invoke
+
+
+def _directive_types(response):
+    return [d.get("type") for d in response.get("directives", [])]
+
+
+def _commands(response):
+    return [
+        command
+        for directive in response.get("directives", [])
+        for command in directive.get("commands", [])
+    ]
+
+
+def _property(commands, prop, component_id="AudioPlayerState"):
+    for command in commands:
+        if (
+            command.get("type") == "SetValue"
+            and command.get("componentId") == component_id
+            and command.get("property") == prop
+        ):
+            return command["value"]
+    return None
+
+
+@pytest.fixture
+def mapped_echo():
+    device_mapping.set_player_for_device("echo-1", "Echo Dot 1")
+
+
+@pytest.fixture
+def recorded_commands(monkeypatch):
+    calls = []
+
+    def fake_send(player_id, command, position_ms=None):
+        calls.append((player_id, command, position_ms))
+        return True
+
+    monkeypatch.setattr(ma_control, "send_player_command", fake_send)
+    return calls
+
+
+def test_launch_with_apl_emits_render_document_and_audioplayer_play(
+    client, monkeypatch
+):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    assert (
+        client.post(
+            "/ma/push-url",
+            json={
+                "streamUrl": STREAM,
+                "playerId": "Echo Dot 1",
+                "title": "Song",
+                "artist": "Artist",
+                "imageUrl": "https://cdn.example.com/cover.jpg",
+                "durationMs": 210000,
+                "elapsedMs": 3000,
+            },
+            headers=AUTH,
+        ).status_code
+        == 200
+    )
+    response = invoke(event("LaunchRequest", apl=True))
+    assert _directive_types(response) == [
+        "Alexa.Presentation.APL.RenderDocument",
+        "AudioPlayer.Play",
+    ]
+    document = response["directives"][0]["document"]
+    item = document["mainTemplate"]["items"][0]
+    assert item["primaryText"] == "Song"
+    assert item["coverImageSource"] == "https://cdn.example.com/cover.jpg"
+    assert item["durationMs"] == 210000
+    assert item["elapsedMs"] == 3000
+    stream = response["directives"][1]["audioItem"]["stream"]
+    assert stream["url"] == STREAM
+    assert stream["token"] == STREAM
+    assert response["shouldEndSession"] is True
+    # Audio is streamed by AudioPlayer, never by an APL Video component.
+    assert "Video" not in str(document["layouts"])
+    assert "ControlMedia" not in str(document)
+
+
+class _Resp:
+    def __init__(self, status_code):
+        self.status_code = status_code
+
+    def close(self):
+        pass
+
+
+def test_apl_play_validates_stream_url_before_emitting_directives(monkeypatch):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    monkeypatch.setenv("SKIP_URL_VALIDATION", "false")
+    monkeypatch.setattr(util.requests, "head", lambda *a, **kw: _Resp(500))
+    monkeypatch.setattr(util.requests, "get", lambda *a, **kw: _Resp(500))
+    shared_store.set_ma({"streamUrl": STREAM, "title": "Song"})
+    from ask_sdk_core.response_helper import ResponseFactory
+
+    response = util.play(
+        url=STREAM,
+        offset=0,
+        text=None,
+        response_builder=ResponseFactory(),
+        supports_apl=True,
+    )
+    assert "can't reach the audio file" in response.output_speech.ssml
+    assert not response.directives
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        (["Transport", "pause"], "pause"),
+        (["Transport", "play"], "resume"),
+        (["Transport", "next"], "next"),
+        (["Transport", "previous"], "previous"),
+    ],
+)
+def test_transport_user_event_calls_ma_control(
+    mapped_echo, recorded_commands, monkeypatch, arguments, expected
+):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    shared_store.set_ma(
+        {"streamUrl": STREAM, "playerId": "Echo Dot 1", "title": "Song"}
+    )
+    response = invoke(_apl_event(arguments=arguments))
+    assert recorded_commands == [("Echo Dot 1", expected, None)]
+    assert "shouldEndSession" not in response
+
+
+def test_transport_pause_stops_audioplayer_and_freezes_progress(
+    mapped_echo, recorded_commands, monkeypatch
+):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    response = invoke(_apl_event(arguments=["Transport", "pause"]))
+    assert _directive_types(response)[:2] == [
+        "AudioPlayer.Stop",
+        "Alexa.Presentation.APL.ExecuteCommands",
+    ]
+    commands = _commands(response)
+    assert _property(commands, "paused") is True
+    assert _property(commands, "checked", "playPauseToggleButtonId") is False
+
+
+def test_transport_play_restarts_audioplayer_at_resume_offset(
+    mapped_echo, recorded_commands, monkeypatch
+):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    shared_store.set_ma(
+        {"streamUrl": STREAM, "playerId": "Echo Dot 1", "title": "Song"}
+    )
+    util.record_stopped_position("echo-1", STREAM, 12_345)
+    response = invoke(_apl_event(arguments=["Transport", "play"]))
+    assert recorded_commands == [("Echo Dot 1", "resume", None)]
+    assert _directive_types(response) == [
+        "Alexa.Presentation.APL.RenderDocument",
+        "AudioPlayer.Play",
+        "Alexa.Presentation.APL.ExecuteCommands",
+    ]
+    assert response["directives"][1]["audioItem"]["stream"]["offsetInMilliseconds"] == (
+        12_345
+    )
+    item = response["directives"][0]["document"]["mainTemplate"]["items"][0]
+    assert item["paused"] is False
+
+
+def test_transport_seek_calls_ma_with_track_position(
+    mapped_echo, recorded_commands, monkeypatch
+):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    response = invoke(_apl_event(arguments=["Transport", "seek", "45.5"]))
+    assert recorded_commands == [("Echo Dot 1", "seek", 45)]
+    assert _property(_commands(response), "paused") is False
+
+
+@pytest.mark.parametrize("value", ["oops", "-5", None])
+def test_transport_seek_ignores_invalid_position(
+    mapped_echo, recorded_commands, monkeypatch, value
+):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    invoke(_apl_event(arguments=["Transport", "seek", value]))
+    assert recorded_commands == []
+
+
+def test_transport_user_event_without_mapping_does_not_call_ma(
+    recorded_commands, monkeypatch
+):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    response = invoke(_apl_event(arguments=["Transport", "next"]))
+    assert recorded_commands == []
+    assert "shouldEndSession" not in response
+
+
+@pytest.mark.parametrize(("activity", "paused"), [("PLAYING", False), ("PAUSED", True)])
+def test_progress_refresh_uses_echo_playback_state(
+    mapped_echo, monkeypatch, activity, paused
+):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    monkeypatch.setattr(echo_position, "_reports", {})
+    bounded = "https://streams.example.com/music/single/session/queue/item/Echo.mp3"
+    shared_store.set_ma(
+        {
+            "streamUrl": bounded,
+            "playerId": "Echo Dot 1",
+            "title": "Song",
+            "durationMs": 210000,
+        }
+    )
+    echo_position._reports["Echo Dot 1"] = {
+        "token": bounded,
+        "offsetMs": 30_000,
+        "activity": activity,
+        "observedAt": 1000.0,
+        "sentAt": None,
+    }
+    response = invoke(_apl_event())
+    commands = _commands(response)
+    # MA pushed no elapsedMs sample, so Echo's /alexa/playback-state position
+    # seeds the slider while durationMs still comes from MA's timing push.
+    assert _property(commands, "incomingElapsedMs") == 30_000
+    assert _property(commands, "durationMs") == 210000
+    assert _property(commands, "paused") is paused
+    if paused:
+        assert _property(commands, "progressAnchor") == "${progressMs}"
+
+
+def test_live_radio_renders_indeterminate_slider_and_hides_skip_controls(
+    monkeypatch,
+):
+    monkeypatch.setenv("ENABLE_APL", "true")
+    shared_store.set_ma({"streamUrl": STREAM, "title": "Radio"})
+    response = invoke(event("LaunchRequest", apl=True))
+    item = response["directives"][0]["document"]["mainTemplate"]["items"][0]
+    assert item["sliderType"] == "indeterminate"
+    assert item["audioControlType"] == "none"
+    assert response["directives"][1]["type"] == "AudioPlayer.Play"
+
+
+def test_transport_handler_parses_seek_ms():
+    assert handlers._parse_seek_ms("45000") == 45_000
+    assert handlers._parse_seek_ms("-1") is None
+    assert handlers._parse_seek_ms("bad") is None

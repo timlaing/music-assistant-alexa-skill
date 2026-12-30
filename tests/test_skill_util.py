@@ -262,7 +262,11 @@ def test_play_with_apl_adds_document_and_speaks(monkeypatch):
         _builder(),
         supports_apl=True,
     )
-    assert _directive_types(response) == ["Alexa.Presentation.APL.RenderDocument"]
+    assert _directive_types(response) == [
+        "Alexa.Presentation.APL.RenderDocument",
+        "AudioPlayer.Play",
+    ]
+    assert response.should_end_session is True
     assert "Playing Song" in response.output_speech.ssml
 
 
@@ -298,13 +302,17 @@ def test_pause_without_apl_falls_back_to_stop(monkeypatch):
     assert "Pausing" in response.output_speech.ssml
 
 
-def test_pause_with_apl_sends_media_command(monkeypatch):
+def test_pause_with_apl_stops_audioplayer_and_freezes_screen(monkeypatch):
     monkeypatch.setenv("ENABLE_APL", "true")
     response = util.pause(None, _builder(), supports_apl=True, session_new=False)
-    directive = _as_dict(response)["directives"][0]
-    assert directive["object_type"] == "Alexa.Presentation.APL.ExecuteCommands"
-    assert directive["commands"][0]["command"] == "pause"
+    types = _directive_types(response)
+    assert types == ["AudioPlayer.Stop", "Alexa.Presentation.APL.ExecuteCommands"]
+    directive = _as_dict(response)["directives"][1]
     assert directive["token"] == "playbackToken"
+    assert any(
+        c.get("componentId") == "AudioPlayerState" and c.get("property") == "paused"
+        for c in directive["commands"]
+    )
     assert response.should_end_session is False
 
 
@@ -319,7 +327,11 @@ def test_pause_with_apl_session_new_renders_document(monkeypatch):
         }
     )
     response = util.pause(None, _builder(), supports_apl=True, session_new=True)
-    assert _directive_types(response) == ["Alexa.Presentation.APL.RenderDocument"]
+    assert _directive_types(response) == [
+        "Alexa.Presentation.APL.RenderDocument",
+        "AudioPlayer.Stop",
+        "Alexa.Presentation.APL.ExecuteCommands",
+    ]
     assert response.should_end_session is False
 
 
@@ -341,8 +353,7 @@ def test_pause_apl_command_failure_falls_back_to_stop(monkeypatch):
     def boom(*a, **kw):
         raise RuntimeError("directive down")
 
-    # ControlMediaCommand construction blows up -> StopDirective fallback.
-    monkeypatch.setattr(util, "ControlMediaCommand", boom)
+    monkeypatch.setattr(util, "add_apl_commands", boom)
     response = util.pause(None, _builder(), supports_apl=True, session_new=False)
     assert _directive_types(response) == ["AudioPlayer.Stop"]
     assert response.should_end_session is True

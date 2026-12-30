@@ -40,11 +40,15 @@ def test_add_apl_injects_metadata_into_document():
     assert item["secondaryText"] == "Artist - Album"
     assert item["coverImageSource"] == "https://cdn.example.com/cover.jpg"
     assert item["backgroundImageSource"] == "https://cdn.example.com/cover.jpg"
-    # Autoplay defaults to true.
-    video = directive.document["layouts"]["AudioPlayer"]["item"][0]["items"][2][
+    assert item["paused"] is False
+    # Audio plays through AudioPlayer.Play; no hidden Video component remains.
+    containers = directive.document["layouts"]["AudioPlayer"]["item"][0]["items"][2][
         "items"
-    ][1]["items"][0]
-    assert video["autoplay"] is True
+    ][1]["items"]
+    assert not [c for c in containers if c.get("type") == "Video"]
+    assert containers[0]["items"][0]["item"][1]["autoplay"] is True
+    assert containers[0]["items"][0]["item"][2]["autoplay"] is True
+    assert containers[2]["items"][1]["autoplay"] is True
 
 
 def test_add_apl_start_paused_disables_autoplay():
@@ -54,16 +58,13 @@ def test_add_apl_start_paused_disables_autoplay():
     builder = ResponseFactory()
     apl.add_apl(builder, start_paused=True)
     directive = _directive(builder)
-    video = directive.document["layouts"]["AudioPlayer"]["item"][0]["items"][2][
-        "items"
-    ][1]["items"][0]
-    assert video["autoplay"] is False
+    assert directive.document["mainTemplate"]["items"][0]["paused"] is True
     containers = directive.document["layouts"]["AudioPlayer"]["item"][0]["items"][2][
         "items"
     ][1]["items"]
-    assert containers[1]["items"][0]["item"][1]["autoplay"] is False
-    assert containers[1]["items"][0]["item"][2]["autoplay"] is False
-    assert containers[3]["items"][1]["autoplay"] is False
+    assert containers[0]["items"][0]["item"][1]["autoplay"] is False
+    assert containers[0]["items"][0]["item"][2]["autoplay"] is False
+    assert containers[2]["items"][1]["autoplay"] is False
 
 
 def test_add_apl_survives_unexpected_template_shape(monkeypatch):
