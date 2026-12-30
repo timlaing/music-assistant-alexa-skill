@@ -94,10 +94,12 @@ def _template_values(metadata, start_paused, paused_offset_ms):
     }
 
 
-def add_apl(response_builder, start_paused=False, paused_offset_ms=None):
-    # type: (ResponseFactory, bool, object) -> None
+def add_apl(
+    response_builder, start_paused=False, paused_offset_ms=None, device_id=None
+):
+    # type: (ResponseFactory, bool, object, object) -> None
     """Add the RenderDocumentDirective to the response with APL document."""
-    metadata = _get_metadata()
+    metadata = _get_metadata(device_id) if device_id else _get_metadata()
     if not metadata:
         logging.warning("No metadata available for APL rendering")
         return
@@ -118,13 +120,15 @@ def add_apl(response_builder, start_paused=False, paused_offset_ms=None):
     )
 
 
-def _get_metadata():
+def _get_metadata(device_id=None):
     """Use the same request snapshot as AudioPlayer playback.
 
     Normalize stream and artwork URLs here too, so APL rendering stays
     consistent even when the snapshot was supplied without going through
     ``data._metadata()`` (upstream PR #98).
     """
+    if device_id and data._request_info.get() is None:
+        data.begin_request(device_id)
     metadata = dict(data.get_info())
     for key in ("audioSources", "coverImageSource", "backgroundImageSource"):
         value = metadata.get(key)

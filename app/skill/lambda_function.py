@@ -126,13 +126,13 @@ def _supports_apl(handler_input):
     )
 
 
-def _get_stream_url(request):
+def _get_stream_url(request, device_id=None, prefer_latest=False):
     """Return (url, audio_data) where url is resolved from util.audio_data.
 
     Handles multiple shapes returned by util.audio_data and never raises.
     """
     try:
-        audio = util.audio_data()
+        audio = util.audio_data(device_id=device_id, prefer_latest=prefer_latest)
     except Exception:
         audio = None
 
@@ -226,7 +226,8 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
 
         _ = handler_input.attributes_manager.request_attributes["_"]
         request = handler_input.request_envelope.request
-        url, _audio = _get_stream_url(request)
+        device_id = _device_id_from(handler_input)
+        url, _audio = _get_stream_url(request, device_id=device_id, prefer_latest=True)
         logger.info("URL from util.audio_data: %s", url)
 
         if not url:
@@ -271,6 +272,8 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
                 # validate=True: play()'s validation speaks the usual
                 # reachability error instead of silently serving a 404 URL.
 
+        shared_store.bind_device_player(device_id, shared_store.extract_player_key(url))
+
         return util.play(
             url=url,
             offset=0,
@@ -278,6 +281,7 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
             response_builder=handler_input.response_builder,
             supports_apl=_supports_apl(handler_input),
             validate=validate,
+            device_id=device_id,
         )
 
 
@@ -492,6 +496,7 @@ class PauseIntentHandler(AbstractRequestHandler):
             supports_apl=_supports_apl(handler_input),
             session_new=session_new,
             player_id=device_mapping.get_player_for_device(device_id),
+            device_id=device_id,
         )
 
 
@@ -539,7 +544,7 @@ class ResumeIntentHandler(AbstractRequestHandler):
 
         _sync_to_ma_unless_echo(handler_input, "resume")
 
-        url, _audio = _get_stream_url(request)
+        url, _audio = _get_stream_url(request, device_id=device_id, prefer_latest=False)
         if not url:
             logger.warning("No stream url available for Resume request")
             handler_input.response_builder.speak(
@@ -547,7 +552,7 @@ class ResumeIntentHandler(AbstractRequestHandler):
             ).set_should_end_session(True)
             return handler_input.response_builder.response
 
-        offset = util.get_resume_offset(_device_id_from(handler_input), url)
+        offset = util.get_resume_offset(device_id, url)
 
         return util.play(
             url=url,
@@ -555,6 +560,7 @@ class ResumeIntentHandler(AbstractRequestHandler):
             text=data.WELCOME_MSG,
             response_builder=handler_input.response_builder,
             supports_apl=_supports_apl(handler_input),
+            device_id=device_id,
         )
 
 
@@ -953,9 +959,12 @@ class APLUserEventHandler(AbstractRequestHandler):
             logger.warning("Failed to handle live page actions")
 
         changed = False
+        info = None
         try:
-            result = data.get_latest(_device_id_from(handler_input))
+            result = data.get_latest(_device_id_from(handler_input), track_changes=True)
             changed = bool(result and result.get("changed"))
+            if isinstance(result, dict) and isinstance(result.get("info"), dict):
+                info = result["info"]
             if changed:
                 logger.info("Metadata changed")
             else:
@@ -963,11 +972,12 @@ class APLUserEventHandler(AbstractRequestHandler):
         except Exception:
             logger.exception("Failed to fetch latest metadata")
 
-        if not data.get_info().get("audioSources"):
+        info = info if info is not None else data.get_info()
+        if not info.get("audioSources"):
             logger.warning("No audio sources available for metadata refresh")
         elif changed:
             try:
-                util.update_apl_metadata(rb)
+                util.update_apl_metadata(rb, metadata_info=info)
                 logger.info("APL metadata update directive added to response")
             except Exception:
                 logger.exception("Failed to update APL metadata")
@@ -1006,7 +1016,8 @@ class PlayCommandHandler(AbstractRequestHandler):
         logger.info("In PlayCommandHandler")
         _ = handler_input.attributes_manager.request_attributes["_"]
         request = handler_input.request_envelope.request
-        url, _audio = _get_stream_url(request)
+        device_id = _device_id_from(handler_input)
+        url, _audio = _get_stream_url(request, device_id=device_id, prefer_latest=True)
         if not url:
             logger.warning("No stream url available for PlayCommand; notifying user")
             handler_input.response_builder.speak(
@@ -1014,12 +1025,15 @@ class PlayCommandHandler(AbstractRequestHandler):
             ).set_should_end_session(True)
             return handler_input.response_builder.response
 
+        shared_store.bind_device_player(device_id, shared_store.extract_player_key(url))
+
         return util.play(
             url=url,
             offset=0,
             text=None,
             response_builder=handler_input.response_builder,
             supports_apl=_supports_apl(handler_input),
+            device_id=device_id,
         )
 
 

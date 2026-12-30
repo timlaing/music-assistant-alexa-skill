@@ -76,8 +76,11 @@ def replace_ip_in_url(url, hostname):
     return rewrite_url(url, hostname)
 
 
-def audio_data():
+def audio_data(request=None, device_id=None, prefer_latest=False):  # NOSONAR
     try:
+        result = data.get_latest(device_id=device_id, prefer_latest=prefer_latest)
+        if isinstance(result, dict) and isinstance(result.get("info"), dict):
+            return result["info"]
         return data.get_info()
     except Exception:
         return
@@ -263,9 +266,17 @@ def _validated_stream_url(url, response_builder, validate=True):
     return url, None
 
 
-def play(url, offset, text, response_builder, supports_apl=False, validate=True):
+def play(
+    url,
+    offset,
+    text,
+    response_builder,
+    supports_apl=False,
+    validate=True,
+    device_id=None,
+):
     if supports_apl and apl_enabled():
-        add_apl(response_builder)
+        add_apl(response_builder, device_id=device_id)
     else:
         url, error = _validated_stream_url(url, response_builder, validate=validate)
         if error is not None:
@@ -403,7 +414,12 @@ def _paused_offset_ms(player_id):
 
 
 def pause(
-    text, response_builder, supports_apl=False, session_new=False, player_id=None
+    text,
+    response_builder,
+    supports_apl=False,
+    session_new=False,
+    player_id=None,
+    device_id=None,
 ):
     if supports_apl and apl_enabled():
         try:
@@ -413,6 +429,7 @@ def pause(
                         response_builder,
                         start_paused=True,
                         paused_offset_ms=_paused_offset_ms(player_id),
+                        device_id=device_id,
                     )
                 except Exception:
                     logging.exception("Failed to re-render APL on session new")
@@ -511,7 +528,7 @@ def _apl_timing_commands(info):
     ]
 
 
-def update_apl_metadata(response_builder):
+def update_apl_metadata(response_builder, metadata_info=None):
     """Update the APL document with the latest metadata without interrupting playback.
 
     This function sends ExecuteCommands directives to update only the text, image and
@@ -521,7 +538,7 @@ def update_apl_metadata(response_builder):
     if not apl_enabled():
         return
     try:
-        info = data.get_info()
+        info = metadata_info if isinstance(metadata_info, dict) else data.get_info()
         if not info:
             return
 

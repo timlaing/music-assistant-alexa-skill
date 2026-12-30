@@ -42,13 +42,13 @@ def test_stream_snapshot_stays_consistent_if_another_push_arrives_during_request
     push(client, streamUrl=first)
     original = handlers._get_stream_url
 
-    def interleave(request):
+    def interleave(request, **kwargs):
         # A push for another player lands mid-request; the pinned snapshot must win.
         push(
             client,
             streamUrl="http://ma.local:8097/flow/session/other/item/Echo%20Dot%203.mp3",
         )
-        return original(request)
+        return original(request, **kwargs)
 
     with patch("skill.lambda_function._get_stream_url", side_effect=interleave):
         response = invoke(event("IntentRequest", intent="PlayAudio"))

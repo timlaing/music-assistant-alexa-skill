@@ -364,13 +364,13 @@ def test_unhandled_handler_error_hits_catch_all(monkeypatch):
     ],
 )
 def test_get_stream_url_shapes(monkeypatch, audio, expected_url):
-    monkeypatch.setattr(util, "audio_data", lambda: audio)
+    monkeypatch.setattr(util, "audio_data", lambda *args, **kwargs: audio)
     url, _ = handlers._get_stream_url(None)
     assert url == expected_url
 
 
 def test_get_stream_url_survives_audio_data_failure(monkeypatch):
-    def boom():
+    def boom(*args, **kwargs):
         raise RuntimeError("no data")
 
     monkeypatch.setattr(util, "audio_data", boom)

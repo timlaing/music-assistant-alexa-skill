@@ -1,6 +1,7 @@
 """Locked, independent snapshots for MA streams and Alexa playback metadata."""
 
 import math
+import re
 import threading
 import time
 from copy import deepcopy
@@ -13,6 +14,35 @@ _alexa = None
 _version = 0
 _player_snapshots = {}
 _resume_handoffs = {}
+_device_players = {}
+
+_EXT_RE = re.compile(r"\.(?:flac|mp3|aac|m4a|wav|ogg|opus)$", re.IGNORECASE)
+
+
+def extract_player_key(stream_url):
+    """Extract the MA player name from the final stream URL path segment."""
+    if not stream_url or not isinstance(stream_url, str):
+        return None
+    try:
+        parts = [part for part in urlsplit(stream_url).path.split("/") if part]
+        if not parts:
+            return None
+        return _EXT_RE.sub("", unquote(parts[-1]).strip()).strip() or None
+    except (TypeError, ValueError):
+        return None
+
+
+def bind_device_player(device_id, player_key):
+    """Remember which MA player a device last began playing (issue #189)."""
+    if not device_id or not player_key:
+        return
+    with _lock:
+        _device_players[device_id] = player_key
+
+
+def get_device_player(device_id):
+    with _lock:
+        return _device_players.get(device_id) if device_id else None
 
 
 def begin_resume_handoff(player, ticket=None):

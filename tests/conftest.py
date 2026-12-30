@@ -19,6 +19,8 @@ def isolated_state(monkeypatch, tmp_path):
     from skill import data, ma_control, playback_requests
 
     monkeypatch.setattr(shared_store, "_player_snapshots", {})
+    monkeypatch.setattr(shared_store, "_device_players", {})
+    monkeypatch.setattr(data, "_device_meta_sig", {})
     for name in ("_live_pages", "_pending", "_rendered_stream", "_reports"):
         monkeypatch.setattr(shared_store, name, {})
     monkeypatch.setattr(playback_requests, "_generations", {})

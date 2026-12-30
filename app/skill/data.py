@@ -3,6 +3,7 @@ import gettext
 import math
 import os
 import sys
+import threading
 import time
 from contextvars import ContextVar
 from urllib.parse import urlsplit
@@ -39,6 +40,11 @@ DEVICE_NOT_MAPPED_MSG = _(
 MA_COMMAND_FAILED_MSG = _("Sorry, I could not reach Music Assistant to skip the track.")
 
 _request_info = ContextVar("playback_metadata", default=None)
+
+# Per-device metadata signatures so APL refresh only emits ExecuteCommands
+# when this Echo's own track metadata changed (issue #189).
+_meta_lock = threading.Lock()
+_device_meta_sig = {}
 
 # MA serves these path segments with an unbounded Content-Length; ExoPlayer
 # reports a bogus multi-hour duration from the 0xFFFFFFFF WAV header for them.
@@ -147,27 +153,39 @@ def select_stream(payload):
     _request_info.set(_metadata(payload))
 
 
-def begin_request(device_id=None):
-    """Pin this request's stream metadata (issue #33).
-
-    When the requesting Echo is mapped to an MA player (/devices), pin that
-    player's own push: several Echoes can play different queues at once, and
-    MA pushes every player's URL within a fraction of a second. An unmapped
-    device pins the latest push, exactly as before.
-
-    A mapped player that has not pushed a stream of its own pins nothing:
-    falling back to the latest push would hand this Echo another queue's
-    stream, which is the bug this isolation exists to prevent
-    (``test_mapped_player_without_stream_cannot_use_another_players_stream``).
-    """
+def _resolve_payload(device_id=None, prefer_latest=False):
+    """Return (payload, player_key) for this Echo's own playback slot (issues #33, #189)."""
     player = None
     if device_id:
         from . import device_mapping
 
         player = device_mapping.get_player_for_device(device_id)
-    select_stream(
-        shared_store.get_player_snapshot(player) if player else shared_store.get_ma()
-    )
+    if player:
+        # A mapped player that has not pushed a stream of its own pins nothing:
+        # falling back to the latest push would hand this Echo another queue's
+        # stream (test_mapped_player_without_stream_cannot_use_another_players_stream).
+        return shared_store.get_player_snapshot(player), player
+    if not prefer_latest and device_id:
+        bound = shared_store.get_device_player(device_id)
+        if bound:
+            snapshot = shared_store.get_player_snapshot(bound)
+            if snapshot is not None:
+                return snapshot, bound
+    return shared_store.get_ma(), None
+
+
+def begin_request(device_id=None, prefer_latest=False):
+    """Pin this request's stream metadata (issues #33, #189).
+
+    When the requesting Echo is mapped to an MA player (/devices), pin that
+    player's own push: several Echoes can play different queues at once, and
+    MA pushes every player's URL within a fraction of a second. An unmapped
+    device pins its bound player's push, or the latest push on a fresh play
+    (``prefer_latest``), exactly as before.
+    """
+    payload, _ = _resolve_payload(device_id, prefer_latest=prefer_latest)
+    select_stream(payload)
+    return payload
 
 
 def get_info():
@@ -175,11 +193,31 @@ def get_info():
     return dict(snapshot) if snapshot is not None else _metadata(shared_store.get_ma())
 
 
-def get_latest(device_id=None):
+def get_latest(device_id=None, prefer_latest=False, track_changes=False):
     """Read this process directly; an empty store is normal before the first push.
 
     `device_id` scopes "latest" to the requesting Echo's own player so a
     refresh from one Echo never shows another player's stream (issue #33).
+    `track_changes=True` compares this Echo's metadata signature with the last
+    one seen, so APLUserEventHandler only emits ExecuteCommands on real changes
+    (issue #189).
     """
-    begin_request(device_id)
-    return {"changed": bool(get_info().get("audioSources"))}
+    payload = begin_request(device_id, prefer_latest=prefer_latest)
+    info = get_info()
+    player_key = (payload or {}).get("playerId") or shared_store.extract_player_key(
+        info.get("audioSources")
+    )
+    sig = (
+        (payload or {}).get("version"),
+        player_key,
+        info.get("audioSources"),
+        info.get("primaryText"),
+        info.get("secondaryText"),
+        info.get("coverImageSource"),
+    )
+    sig_key = device_id or "_default"
+    with _meta_lock:
+        prev_sig = _device_meta_sig.get(sig_key)
+        changed = (prev_sig != sig) if track_changes else True
+        _device_meta_sig[sig_key] = sig
+    return {"changed": changed, "info": dict(info), "playerKey": player_key}
