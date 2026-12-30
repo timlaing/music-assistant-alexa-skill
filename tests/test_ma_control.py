@@ -403,3 +403,165 @@ def test_list_ma_users_caches_failure_and_invalidates_changed_credentials(
     monkeypatch.setenv("MA_API_TOKEN", "changed")
     assert ma_control.list_ma_users() is None
     assert fetch.await_count == 2
+
+
+def _queue_item(queue_item_id="qi-1", duration=350.133, media_type=MediaType.TRACK):
+    return SimpleNamespace(
+        queue_item_id=queue_item_id,
+        duration=duration,
+        media_item=SimpleNamespace(media_type=media_type),
+    )
+
+
+def _timing_client(players, queue):
+    return SimpleNamespace(
+        send_command=AsyncMock(return_value=players),
+        player_queues=SimpleNamespace(get_active_queue=AsyncMock(return_value=queue)),
+    )
+
+
+def test_get_stream_track_timing_requires_config_queue_url_and_player(
+    monkeypatch,
+):
+    fetch = AsyncMock(return_value={"durationMs": 1000})
+    monkeypatch.setattr(ma_control, "_fetch_stream_track_timing", fetch)
+    flow = "http://ma/flow/s/q/i/Echo.mp3"
+
+    # conftest leaves MA_API_URL / MA_API_TOKEN unset.
+    assert ma_control.get_stream_track_timing(flow, "pl1") == {}
+
+    monkeypatch.setenv("MA_API_URL", "http://ma:8095")
+    assert ma_control.get_stream_track_timing(flow, "pl1") == {}
+    monkeypatch.setenv("MA_API_TOKEN", "tok")
+
+    assert ma_control.get_stream_track_timing(flow, "") == {}
+    assert ma_control.get_stream_track_timing(flow, None) == {}
+    assert (
+        ma_control.get_stream_track_timing("http://ma/source/s/in/Echo.mp3", "pl1")
+        == {}
+    )
+    assert fetch.await_count == 0
+
+    assert ma_control.get_stream_track_timing(flow, "pl1") == {"durationMs": 1000}
+    assert fetch.await_count == 1
+
+
+def test_get_stream_track_timing_hides_error_details(monkeypatch, caplog):
+    monkeypatch.setenv("MA_API_URL", "http://ma:8095")
+    monkeypatch.setenv("MA_API_TOKEN", "super-secret-token")
+    fetch = AsyncMock(
+        side_effect=RuntimeError("boom http://user:super-secret-token@ma:8095")
+    )
+    monkeypatch.setattr(ma_control, "_fetch_stream_track_timing", fetch)
+    assert ma_control.get_stream_track_timing("http://ma/flow/s/q/i/a.mp3", "pl1") == {}
+    assert "super-secret-token" not in caplog.text
+
+
+def test_fetch_stream_track_timing_from_queue(monkeypatch):
+    players = [
+        {
+            "player_id": "pl1",
+            "name": "Kitchen Echo",
+            "current_media": {"duration": 999, "elapsed_time": 1},
+        }
+    ]
+    queue = SimpleNamespace(
+        current_item=_queue_item(duration=350.133),
+        corrected_elapsed_time=12.5,
+    )
+    client = _timing_client(players, queue)
+    monkeypatch.setattr(
+        ma_control, "MusicAssistantClient", _fake_client_context(client)
+    )
+    timing = asyncio.run(
+        ma_control._fetch_stream_track_timing("http://ma", "tok", "pl1")
+    )
+    assert timing == {
+        "durationMs": 350133,
+        "elapsedMs": 12500,
+        "queueItemId": "qi-1",
+        "mediaType": "track",
+    }
+    client.player_queues.get_active_queue.assert_awaited_once_with("pl1")
+
+
+def test_fetch_stream_track_timing_matches_player_by_name(monkeypatch):
+    players = [{"player_id": "pl-real", "name": "Kitchen Echo"}]
+    queue = SimpleNamespace(
+        current_item=_queue_item(queue_item_id="qi-9", duration=60.0),
+        corrected_elapsed_time=500.0,  # must be clamped to durationMs
+    )
+    client = _timing_client(players, queue)
+    monkeypatch.setattr(
+        ma_control, "MusicAssistantClient", _fake_client_context(client)
+    )
+    timing = asyncio.run(
+        ma_control._fetch_stream_track_timing("http://ma", "tok", "Kitchen Echo")
+    )
+    assert timing["durationMs"] == 60000
+    assert timing["elapsedMs"] == 60000
+    assert timing["queueItemId"] == "qi-9"
+    client.player_queues.get_active_queue.assert_awaited_once_with("pl-real")
+
+
+def test_fetch_stream_track_timing_falls_back_to_current_media(monkeypatch):
+    players = [
+        {
+            "player_id": "pl1",
+            "current_media": {
+                "duration": 120.5,
+                "elapsed_time": 10.25,
+                "queue_item_id": "qi-media",
+                "media_type": MediaType.FLOW_STREAM,
+            },
+        }
+    ]
+    client = _timing_client(players, None)
+    monkeypatch.setattr(
+        ma_control, "MusicAssistantClient", _fake_client_context(client)
+    )
+    timing = asyncio.run(
+        ma_control._fetch_stream_track_timing("http://ma", "tok", "pl1")
+    )
+    # flow_stream is not a distinguishing media type; omit it so flow URL rules apply.
+    assert timing == {
+        "durationMs": 120500,
+        "elapsedMs": 10250,
+        "queueItemId": "qi-media",
+    }
+
+
+def test_fetch_stream_track_timing_radio_item_and_missing_player(monkeypatch):
+    players = [{"player_id": "pl1", "current_media": None}]
+    queue = SimpleNamespace(
+        current_item=_queue_item(
+            queue_item_id="qi-r", duration=None, media_type=MediaType.RADIO
+        ),
+        corrected_elapsed_time=45.0,
+    )
+    client = _timing_client(players, queue)
+    monkeypatch.setattr(
+        ma_control, "MusicAssistantClient", _fake_client_context(client)
+    )
+    timing = asyncio.run(
+        ma_control._fetch_stream_track_timing("http://ma", "tok", "pl1")
+    )
+    assert timing == {
+        "elapsedMs": 45000,
+        "queueItemId": "qi-r",
+        "mediaType": "radio",
+    }
+
+    missing_client = _timing_client(players, queue)
+    monkeypatch.setattr(
+        ma_control, "MusicAssistantClient", _fake_client_context(missing_client)
+    )
+    assert (
+        asyncio.run(ma_control._fetch_stream_track_timing("http://ma", "tok", "other"))
+        == {}
+    )
+
+
+@pytest.mark.parametrize("value", [True, -1, "12", float("nan"), float("inf"), 10**400])
+def test_finite_seconds_rejects_non_finite_or_negative(value):
+    assert ma_control._finite_seconds(value) is None

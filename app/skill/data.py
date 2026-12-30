@@ -48,19 +48,36 @@ _request_player_key = ContextVar("playback_player_key", default=None)
 _meta_lock = threading.Lock()
 _device_meta_sig = {}
 
-# MA serves these path segments with an unbounded Content-Length; ExoPlayer
-# reports a bogus multi-hour duration from the 0xFFFFFFFF WAV header for them.
+# MA's stream endpoint path segments (see also reachability._ONE_SHOT_SEGMENTS).
 LIVE_STREAM_SEGMENTS = ("flow", "source", "pluginsource", "announcement")
+# Non-queue source endpoints (line-in, plugin sources, announcements) are
+# unbounded even when a duration happens to be reported.
+SOURCE_STREAM_SEGMENTS = ("source", "pluginsource", "announcement")
+# Queue-backed endpoints (/flow/ and /single/) carry a bounded track once MA
+# reports a finite track duration.
+QUEUE_STREAM_SEGMENTS = ("flow", "single")
+# Media types with no skip queue, even when MA reports current-song duration
+# from radio now-playing metadata.
+LIVE_MEDIA_TYPES = ("radio", "audio_source", "plugin_source", "announcement")
 
 
-def _is_live_stream(url, duration=0):
-    segments = [part for part in urlsplit(url or "").path.lower().split("/") if part]
-    if any(part in LIVE_STREAM_SEGMENTS for part in segments):
+def _media_type_value(media_type):
+    value = getattr(media_type, "value", media_type)
+    return value.strip().lower() if isinstance(value, str) else ""
+
+
+def _is_live_stream(url, duration=0, live=None, media_type=None):
+    if live is True or _media_type_value(media_type) in LIVE_MEDIA_TYPES:
         return True
-    # MA serves both bounded track files and unbounded radio on /single/;
-    # without a track duration from MA, treat it as live to avoid ExoPlayer's
-    # bogus multi-hour duration from the 0xFFFFFFFF WAV header.
-    return "single" in segments and duration <= 0
+    segments = [part for part in urlsplit(url or "").path.lower().split("/") if part]
+    if any(part in SOURCE_STREAM_SEGMENTS for part in segments):
+        return True
+    if any(part in QUEUE_STREAM_SEGMENTS for part in segments):
+        # MA flow-mode queue streams carry a finite track when durationMs > 0.
+        # Without a track duration, treat the unbounded WAV header conservatively
+        # as live so it gets an indeterminate bar and no seek/skip controls.
+        return duration <= 0
+    return False
 
 
 def _slider_type(live_stream, duration):
@@ -128,7 +145,14 @@ def _metadata(payload):
     # the APL screen watches to re-anchor its clock on fresh pushes. The
     # /alexa/push-url path (set_alexa) has no version, so its stamp stays 0.
     version = payload.get("version")
-    live_stream = _is_live_stream(url, duration)
+    live_flag = payload.get("live")
+    media_type = payload.get("mediaType") or payload.get("media_type")
+    live_stream = _is_live_stream(
+        url,
+        duration,
+        live=live_flag if isinstance(live_flag, bool) else None,
+        media_type=media_type,
+    )
     return {
         "audioSources": url,
         "backgroundImageSource": image,

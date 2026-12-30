@@ -21,6 +21,7 @@ import logging
 import math
 import threading
 import time
+from urllib.parse import urlsplit
 
 import aiohttp
 from music_assistant_client import MusicAssistantClient
@@ -53,6 +54,12 @@ COMMAND_LOCK_WAIT = 2
 # Alexa.TextCommand is a direct API call (not acoustic), so the round trip
 # is consistently fast; this just needs to comfortably cover it.
 _ECHO_SUPPRESS_SECONDS = 8
+
+# Queue stream path segments (/flow/, /single/) that can carry a bounded track.
+_QUEUE_STREAM_SEGMENTS = ("flow", "single")
+# Deadline for the read-only timing fallback during /ma/push-url so a slow MA
+# control API never holds up stream delivery for long.
+TIMING_QUERY_TIMEOUT_SECONDS = 2.5
 _recent_ma_triggered = {}
 _recent_lock = threading.Lock()
 
@@ -244,6 +251,127 @@ def list_ma_players():
     with _players_lock:
         _players_cache.update(at=time.time(), players=players)
     return players
+
+
+def _finite_seconds(value):
+    """Return a finite, non-negative second value as float, or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        if not math.isfinite(value) or value < 0:
+            return None
+    except OverflowError:
+        return None
+    return float(value)
+
+
+def _track_media_type(queue, media):
+    item = getattr(queue, "current_item", None)
+    media_item = getattr(item, "media_item", None)
+    for candidate in (
+        getattr(media_item, "media_type", None),
+        media.get("media_type"),
+    ):
+        value = getattr(candidate, "value", candidate)
+        if isinstance(value, str) and value and value != MediaType.FLOW_STREAM.value:
+            return value
+    return None
+
+
+def _find_player_info(players, player_id):
+    """Find a players/all entry by player_id, falling back to display name."""
+    # Stream URL filenames sometimes carry the player name instead of MA's
+    # player_id; match either before giving up.
+    for field in ("player_id", "name"):
+        match = next(
+            (p for p in players if isinstance(p, dict) and p.get(field) == player_id),
+            None,
+        )
+        if match is not None:
+            return match
+    return None
+
+
+def _timing_ms(seconds):
+    value = _finite_seconds(seconds)
+    return int(round(value * 1000)) if value is not None else None
+
+
+def _extract_track_timing(queue, media):
+    """Build the push timing dict from a queue and player current_media dict."""
+    item = getattr(queue, "current_item", None)
+    duration_ms = _timing_ms(getattr(item, "duration", None))
+    if not duration_ms:
+        duration_ms = _timing_ms(media.get("duration"))
+
+    elapsed_ms = (
+        _timing_ms(getattr(queue, "corrected_elapsed_time", None))
+        if queue is not None
+        else None
+    )
+    if elapsed_ms is None:
+        elapsed_ms = _timing_ms(media.get("elapsed_time"))
+
+    timing = {}
+    if duration_ms:
+        timing["durationMs"] = duration_ms
+    if elapsed_ms is not None:
+        timing["elapsedMs"] = (
+            min(elapsed_ms, duration_ms) if duration_ms else elapsed_ms
+        )
+    queue_item_id = getattr(item, "queue_item_id", None) or media.get("queue_item_id")
+    if isinstance(queue_item_id, str) and queue_item_id:
+        timing["queueItemId"] = queue_item_id
+    media_type = _track_media_type(queue, media)
+    if media_type:
+        timing["mediaType"] = media_type
+    return timing
+
+
+async def _fetch_stream_track_timing(server_url, token, player_id):
+    async with (
+        asyncio.timeout(TIMING_QUERY_TIMEOUT_SECONDS),
+        aiohttp.ClientSession() as session,
+        MusicAssistantClient(server_url, session, token=token) as client,
+    ):
+        players = await client.send_command("players/all") or []
+        player_info = _find_player_info(players, player_id)
+        if player_info is None or not player_info.get("player_id"):
+            return {}
+        queue = await client.player_queues.get_active_queue(player_info["player_id"])
+        raw_media = player_info.get("current_media")
+        media = raw_media if isinstance(raw_media, dict) else {}
+        return _extract_track_timing(queue, media)
+
+
+def get_stream_track_timing(stream_url, player_id):
+    """Read current track timing from MA's control API for a queue stream push.
+
+    Best-effort and read-only: returns {} when MA's control API is unconfigured,
+    the URL is not a queue stream, no player matches, or the query fails.
+    Never raises and never logs credentials or server URLs.
+    """
+    if not isinstance(player_id, str) or not player_id.strip():
+        return {}
+    segments = [
+        part for part in urlsplit(stream_url or "").path.lower().split("/") if part
+    ]
+    if not any(part in _QUEUE_STREAM_SEGMENTS for part in segments):
+        return {}
+    server_url = get_env_secret("MA_API_URL")
+    token = get_env_secret("MA_API_TOKEN")
+    if not server_url or not token:
+        return {}
+    try:
+        return asyncio.run(
+            _fetch_stream_track_timing(server_url, token, player_id.strip())
+        )
+    except Exception as exc:
+        # Class name only: exception detail can carry URLs or tokens (CWE-532).
+        logger.warning(
+            "Could not fetch MA track timing fallback (%s)", type(exc).__name__
+        )
+        return {}
 
 
 def send_player_command(player_id, command, position_ms=None):

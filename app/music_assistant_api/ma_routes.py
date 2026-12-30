@@ -5,6 +5,7 @@ import shared_store
 from app_settings import get_setting
 from flask import jsonify, request
 from public_urls import normalize_artwork_url, rewrite_url
+from skill import ma_control
 
 
 def register_routes(bp):
@@ -52,6 +53,31 @@ def track_timing(payload):
     return timing
 
 
+def media_flags(payload):
+    """Extract optional explicit live/mediaType hints from MA's push."""
+    flags = {}
+    if isinstance(payload.get("live"), bool):
+        flags["live"] = payload["live"]
+    media_type = payload.get("mediaType") or payload.get("media_type")
+    if isinstance(media_type, str) and media_type.strip():
+        flags["mediaType"] = media_type.strip()
+    return flags
+
+
+def complete_timing(stream_url, player_id, timing):
+    """Fill missing timing hints from MA's control API (issue #202).
+
+    Never overwrites values MA already pushed; degrades to the original
+    ``timing`` dict when the push lacks durationMs and MA cannot be queried.
+    """
+    enriched = {**timing}
+    if not enriched.get("durationMs"):
+        fallback = ma_control.get_stream_track_timing(stream_url, player_id)
+        for key, value in fallback.items():
+            enriched.setdefault(key, value)
+    return enriched
+
+
 def pushed_image(payload, raw_url, base):
     """Publish MA-served artwork on ``base``, preserving provider origins.
 
@@ -87,6 +113,11 @@ def push_url():
     player_id = payload.get("playerId")
     if not isinstance(player_id, str):
         player_id = None
+    timing = complete_timing(
+        stream_url,
+        player_id or shared_store.player_from_stream(stream_url),
+        track_timing(payload),
+    )
     version = shared_store.set_ma(
         {
             "streamUrl": stream_url,
@@ -100,7 +131,8 @@ def push_url():
             # host placeholder in the diagnostics bundle.
             "push_base": request.host_url.rstrip("/"),
             "playerId": player_id,
-            **track_timing(payload),
+            **timing,
+            **media_flags(payload),
         }
     )
     answer = {"status": "ok", "version": version}

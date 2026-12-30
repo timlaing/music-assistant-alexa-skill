@@ -1,12 +1,14 @@
 """Tests for APL slider timing driven by Music Assistant's track duration/position."""
 
 import time
+from unittest.mock import MagicMock
 
 import pytest
 
 import shared_store
 from ask_sdk_core.response_helper import ResponseFactory
-from skill import apl, data, util
+from music_assistant_models.enums import MediaType
+from skill import apl, data, ma_control, util
 from test_live_page_contract import STREAM, _apl_event
 from test_playback import AUTH, invoke
 
@@ -267,8 +269,9 @@ def test_metadata_refresh_delivers_new_track_timing(client, monkeypatch):
     ]
     assert _property(commands, None, "durationMs") == 210000
     assert _property(commands, None, "incomingElapsedMs") == 3000
+    assert _property(commands, None, "liveStream") is False
     assert _property(commands, None, "sliderType") == "determinate"
-    assert _property(commands, None, "audioControlType") == "none"
+    assert _property(commands, None, "audioControlType") == "skip"
 
 
 @pytest.mark.parametrize(
@@ -300,13 +303,47 @@ def test_bounded_single_with_track_timing_allows_seek():
     assert info["sliderType"] == "determinate"
 
 
-def test_live_stream_with_ma_timing_shows_track_duration_without_seek():
+def test_flow_track_with_ma_duration_is_bounded_with_skip_and_seek():
     shared_store.set_ma(
         {
             "streamUrl": STREAM,
-            "title": "Song",
+            "title": "Sinful!",
             "durationMs": 395000,
             "elapsedMs": 22000,
+        }
+    )
+    builder = ResponseFactory()
+    apl.add_apl(builder)
+    document = _directive(builder).document
+    item = document["mainTemplate"]["items"][0]
+    assert item["liveStream"] is False
+    assert item["sliderType"] == "determinate"
+    assert item["audioControlType"] == "skip"
+    assert item["durationMs"] == 395000
+    slider = _slider(document)
+    assert [command["when"] for command in slider["onUpCommand"]] == [
+        "${!liveStream}"
+    ] * 4
+    assert slider["onUpCommand"][-1] == {
+        "type": "SendEvent",
+        "when": "${!liveStream}",
+        "arguments": ["Transport", "seek", "${sliderThumbPosition}"],
+    }
+    assert not _has_video_or_control_media(document)
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [{"live": True}, {"mediaType": "radio"}, {"media_type": "radio"}],
+)
+def test_live_stream_with_ma_timing_shows_track_duration_without_seek(hint):
+    shared_store.set_ma(
+        {
+            "streamUrl": STREAM,
+            "title": "Radio",
+            "durationMs": 395000,
+            "elapsedMs": 22000,
+            **hint,
         }
     )
     builder = ResponseFactory()
@@ -323,6 +360,156 @@ def test_live_stream_with_ma_timing_shows_track_duration_without_seek():
     ] * 4
     assert slider["onUpCommand"][-1]["type"] == "SendEvent"
     assert not _has_video_or_control_media(document)
+
+
+@pytest.mark.parametrize(
+    ("payload", "live", "slider_type"),
+    [
+        ({"durationMs": 350133}, False, "determinate"),
+        ({"durationMs": 350133, "live": False}, False, "determinate"),
+        ({"durationMs": 350133, "live": True}, True, "determinate"),
+        ({"durationMs": 350133, "mediaType": "track"}, False, "determinate"),
+        (
+            {"durationMs": 350133, "mediaType": MediaType.RADIO},
+            True,
+            "determinate",
+        ),
+        ({"durationMs": 0, "live": False}, True, "indeterminate"),
+        ({}, True, "indeterminate"),
+    ],
+)
+def test_flow_stream_classification_hints(payload, live, slider_type):
+    info = data._metadata({"streamUrl": "https://ma/flow/s/q/i/Echo.wav", **payload})
+    assert info["liveStream"] is live
+    assert info["sliderType"] == slider_type
+
+
+def test_source_stream_stays_live_despite_duration():
+    info = data._metadata(
+        {"streamUrl": "https://ma/source/session/linein/Echo.mp3", "durationMs": 5000}
+    )
+    assert info["liveStream"] is True
+
+
+def test_push_without_timing_uses_ma_control_fallback(client, monkeypatch):
+    monkeypatch.setenv("MA_API_URL", "http://ma:8095")
+    monkeypatch.setenv("MA_API_TOKEN", "secret-token")
+    flow_url = "https://streams.example.com/music/flow/UudpmUCB/q/G0911B06105306HE.wav"
+    fallback = {
+        "durationMs": 350133,
+        "elapsedMs": 12000,
+        "queueItemId": "qi-42",
+        "mediaType": "track",
+    }
+    lookup = MagicMock(return_value=fallback)
+    monkeypatch.setattr(ma_control, "get_stream_track_timing", lookup)
+
+    response = client.post(
+        "/ma/push-url",
+        json={
+            "streamUrl": flow_url,
+            "title": "Sinful!",
+            "artist": "Pete Wylie",
+            "album": "Now 7",
+            "playerId": "pl0d5d542c029f",
+            "canSkipSpeech": True,
+        },
+        headers=AUTH,
+    )
+    assert response.status_code == 200
+    lookup.assert_called_once()
+    assert lookup.call_args.args[1] == "pl0d5d542c029f"
+    snapshot = shared_store.get_player_snapshot("pl0d5d542c029f")
+    assert snapshot["durationMs"] == 350133
+    assert snapshot["elapsedMs"] == 12000
+    assert snapshot["queueItemId"] == "qi-42"
+
+    info = data._metadata(snapshot)
+    assert info["durationMs"] == 350133
+    assert info["queueItemId"] == "qi-42"
+    assert info["liveStream"] is False
+    assert info["sliderType"] == "determinate"
+
+    data.begin_request()
+    builder = ResponseFactory()
+    apl.add_apl(builder)
+    item = _directive(builder).document["mainTemplate"]["items"][0]
+    assert item["sliderType"] == "determinate"
+    assert item["liveStream"] is False
+    assert item["audioControlType"] == "skip"
+    assert item["durationMs"] == 350133
+
+
+def test_push_with_explicit_timing_skips_control_fallback(client, monkeypatch):
+    monkeypatch.setenv("MA_API_URL", "http://ma:8095")
+    monkeypatch.setenv("MA_API_TOKEN", "secret-token")
+    lookup = MagicMock(return_value={"durationMs": 1, "queueItemId": "wrong"})
+    monkeypatch.setattr(ma_control, "get_stream_track_timing", lookup)
+    response = client.post(
+        "/ma/push-url",
+        json={
+            "streamUrl": STREAM,
+            "playerId": "pl1",
+            "durationMs": 210000,
+            "elapsedMs": 5000,
+            "queueItemId": "item-1",
+        },
+        headers=AUTH,
+    )
+    assert response.status_code == 200
+    lookup.assert_not_called()
+    snapshot = shared_store.get_player_snapshot("pl1")
+    assert snapshot["durationMs"] == 210000
+    assert snapshot["elapsedMs"] == 5000
+    assert snapshot["queueItemId"] == "item-1"
+
+
+def test_live_radio_push_without_timing_stays_indeterminate(client, monkeypatch):
+    monkeypatch.setenv("MA_API_URL", "http://ma:8095")
+    monkeypatch.setenv("MA_API_TOKEN", "secret-token")
+    monkeypatch.setattr(
+        ma_control,
+        "get_stream_track_timing",
+        MagicMock(return_value={"elapsedMs": 45000, "mediaType": "radio"}),
+    )
+    flow_url = "https://streams.example.com/music/flow/radio-sess/q/G0911.wav"
+    response = client.post(
+        "/ma/push-url",
+        json={"streamUrl": flow_url, "title": "Radio", "playerId": "pl-radio"},
+        headers=AUTH,
+    )
+    assert response.status_code == 200
+    snapshot = shared_store.get_ma()
+    info = data._metadata(snapshot)
+    assert info["liveStream"] is True
+    assert info["sliderType"] == "indeterminate"
+    assert info["durationMs"] == 0
+
+    data.begin_request()
+    builder = ResponseFactory()
+    apl.add_apl(builder)
+    item = _directive(builder).document["mainTemplate"]["items"][0]
+    assert item["sliderType"] == "indeterminate"
+    assert item["liveStream"] is True
+    assert item["audioControlType"] == "none"
+
+
+def test_push_without_timing_degrades_cleanly_when_fallback_unavailable(
+    client, monkeypatch
+):
+    monkeypatch.setattr(
+        ma_control, "get_stream_track_timing", MagicMock(return_value={})
+    )
+    response = client.post(
+        "/ma/push-url",
+        json={"streamUrl": STREAM, "title": "Flow track", "playerId": "pl-x"},
+        headers=AUTH,
+    )
+    assert response.status_code == 200
+    info = data._metadata(shared_store.get_ma())
+    assert info["durationMs"] == 0
+    assert info["liveStream"] is True
+    assert info["sliderType"] == "indeterminate"
 
 
 def test_update_apl_metadata_tracks_live_stream_switch(monkeypatch):
