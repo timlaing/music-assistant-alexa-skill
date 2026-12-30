@@ -144,17 +144,21 @@ def test_invocations_window_capped_to_last_100(client, logs, monkeypatch):
         as_text=True
     )
     assert "100 of 120 invocations shown" in body
-    # Last 100 logs have ids 1..100; page 2 of 50/page holds 50..1 (oldest end).
-    assert "Invocation 50" in body
-    assert "Invocation 1" in body
-    assert "Invocation 101" not in body
+    # Last 100 logs are Req21..Req120; page 2 of 50/page holds Req70..Req21.
+    table = body.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+    assert table.count("<tr>") == 50
+    assert "Req70" in table
+    assert "Req21" in table
+    assert "Req20" not in table
 
     # A smaller configured retention bounds the rendered window as well.
     monkeypatch.setitem(app.config, "INTENT_LOGS_MAXLEN", 60)
     capped = client.get("/invocations?per_page=50", headers=AUTH).get_data(as_text=True)
     assert "60 of 120 invocations shown" in capped
-    assert "Invocation 60" in capped
-    assert "Invocation 61" not in capped
+    capped_table = capped.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+    assert "Req120" in capped_table
+    assert "Req71" in capped_table
+    assert "Req70" not in capped_table
 
 
 def test_invocations_window_does_not_shrink_diagnostic_retention(client, logs):
