@@ -58,9 +58,12 @@ def media_flags(payload):
     flags = {}
     if isinstance(payload.get("live"), bool):
         flags["live"] = payload["live"]
-    media_type = payload.get("mediaType") or payload.get("media_type")
-    if isinstance(media_type, str) and media_type.strip():
-        flags["mediaType"] = media_type.strip()
+    media_type = payload.get("mediaType")
+    if media_type is None:
+        media_type = payload.get("media_type")
+    value = getattr(media_type, "value", media_type)
+    if isinstance(value, str) and value.strip():
+        flags["mediaType"] = value.strip()
     return flags
 
 
