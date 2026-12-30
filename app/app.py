@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+import socket
 import time
 from pathlib import Path
 
@@ -72,6 +73,7 @@ try:
         app.logger.info("Using ASK credentials under HOME=%s", ask_home)
 except Exception:
     pass
+
 skill_adapter = SkillAdapter(
     skill=sb.create(),
     skill_id="",  # pyright: ignore[reportArgumentType]
@@ -82,6 +84,28 @@ skill_adapter = SkillAdapter(
 ma_app = ma_api.create_ma_app()
 # Alexa-specific API (mounted at /alexa)
 alexa_app = alexa_api.create_alexa_app()
+
+
+_MAX_AUTH_REJECT_DRAIN = 65536
+
+
+def _drain_rejected_body(environ):
+    """Drain up to 64 KiB before a 401 so HTTP/1.1 clients get a clean response."""
+    try:
+        body = environ.get("wsgi.input")
+        if body is None:
+            return
+        raw_clen = environ.get("CONTENT_LENGTH")
+        if raw_clen is not None:
+            to_drain = min(max(0, int(raw_clen or 0)), _MAX_AUTH_REJECT_DRAIN)
+        elif "chunked" in environ.get("HTTP_TRANSFER_ENCODING", "").lower():
+            to_drain = _MAX_AUTH_REJECT_DRAIN
+        else:
+            return
+        if to_drain:
+            body.read(to_drain)
+    except (ValueError, TypeError, OSError):
+        pass
 
 
 class BasicAuthMiddleware:
@@ -112,14 +136,23 @@ class BasicAuthMiddleware:
             except Exception:
                 pass
 
+        _drain_rejected_body(environ)
+        app.logger.warning(
+            "BasicAuth rejected %s %s from %s",
+            environ.get("REQUEST_METHOD"),
+            environ.get("PATH_INFO"),
+            environ.get("REMOTE_ADDR"),
+        )
+        body = b"Access denied"
         start_response(
             "401 Unauthorized",
             [
                 ("Content-Type", "text/plain"),
+                ("Content-Length", str(len(body))),
                 ("WWW-Authenticate", 'Basic realm="music-assistant-skill"'),
             ],
         )
-        return [b"Access denied"]
+        return [body]
 
 
 @app.before_request
@@ -161,6 +194,40 @@ app.wsgi_app = DispatcherMiddleware(
     app.wsgi_app, {"/ma": ma_app.wsgi_app, "/alexa": alexa_app.wsgi_app}
 )
 app.wsgi_app = IngressMiddleware(app.wsgi_app)
+
+
+def _attach_api_logging(sub_app, prefix):
+    """Log mounted API requests without recording /latest-url poll noise."""
+
+    @sub_app.before_request
+    def _api_log_start():
+        g._api_t0 = time.monotonic()
+
+    @sub_app.after_request
+    def _api_log_end(response):
+        if (
+            request.method == "GET"
+            and request.path == "/latest-url"
+            and response.status_code in (200, 304, 404)
+        ):
+            return response
+        dt_ms = (time.monotonic() - getattr(g, "_api_t0", time.monotonic())) * 1000.0
+        app.logger.info(
+            "API %s %s%s host=%s remote=%s -> %s (%.1fms)",
+            request.method,
+            prefix,
+            request.path,
+            request.host,
+            request.remote_addr,
+            response.status_code,
+            dt_ms,
+        )
+        return response
+
+
+_attach_api_logging(ma_app, "/ma")
+_attach_api_logging(alexa_app, "/alexa")
+
 # Log mount information only when running the module as the main program
 try:
     if __name__ == "__main__":
@@ -423,19 +490,85 @@ def health():
     return jsonify({"status": "ok"})
 
 
-def _dev_server_host():
-    """Host for the Flask dev server: $HOST when set, else all interfaces."""
+def _server_host():
+    """Host for the local server: $HOST when set, else all interfaces."""
     return os.environ.get("HOST") or "0.0.0.0"
 
 
-if __name__ == "__main__":
+def _waitress_threads():
+    """Worker thread count for the Waitress WSGI server."""
+    try:
+        return max(1, int(os.environ.get("WAITRESS_THREADS", "8")))
+    except (ValueError, TypeError):
+        return 8
+
+
+def _ipv6_available():
+    """Check whether an independent IPv6 wildcard listener can be bound."""
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as probe:
+            if hasattr(socket, "IPPROTO_IPV6") and hasattr(socket, "IPV6_V6ONLY"):
+                probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            # Derive the wildcard address without a literal so the bind
+            # probe is not mistaken for a public listener.
+            wildcard_v6 = socket.inet_ntop(socket.AF_INET6, bytes(16))
+            probe.bind((wildcard_v6, 0))
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _waitress_listen(host, port, ipv6_available=None):
+    """Build space-delimited Waitress listen targets for host/port.
+
+    On a wildcard HOST bind IPv4 and (when available) IPv6 separately so
+    IPv6 localhost clients (e.g. aiohttp on HAOS) can connect too.
+    """
+    host = (host or "").strip()
+    if host in ("", "*", "0.0.0.0", "::"):
+        if ipv6_available is None:
+            ipv6_available = _ipv6_available()
+        targets = [f"0.0.0.0:{port}"]
+        if ipv6_available:
+            targets.append(f"[::]:{port}")
+        return " ".join(targets)
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"{host}:{port}"
+
+
+def _serve():
+    """Run Waitress normally, or the Flask dev server when FLASK_DEBUG=1."""
     port = int(os.environ.get("PORT", "5000"))
+    host = _server_host()
     # Respect FLASK_DEBUG (1 enables debug mode) and FLASK_RELOADER (1 enables reloader)
     flask_debug = os.environ.get("FLASK_DEBUG", "0") == "1"
     use_reloader = flask_debug and os.environ.get("FLASK_RELOADER", "0") == "1"
-    app.run(
-        debug=flask_debug,
-        use_reloader=use_reloader,
-        host=_dev_server_host(),
-        port=port,
+    if flask_debug:
+        app.run(
+            debug=flask_debug,
+            use_reloader=use_reloader,
+            host=host,
+            port=port,
+        )
+        return
+
+    from waitress import serve
+
+    threads = _waitress_threads()
+    listen = _waitress_listen(host, port)
+    app.logger.info("Starting Waitress WSGI server on %s (threads=%s)", listen, threads)
+    # ProxyFix is already applied inside app.wsgi_app, with IngressMiddleware
+    # outside it checking raw socket metadata. Leave Waitress's proxy-header
+    # middleware disabled so forwarded headers cannot rewrite REMOTE_ADDR or
+    # SERVER_PORT before IngressMiddleware validates them.
+    serve(
+        app.wsgi_app,
+        listen=listen,
+        threads=threads,
+        clear_untrusted_proxy_headers=False,
     )
+
+
+if __name__ == "__main__":
+    _serve()
