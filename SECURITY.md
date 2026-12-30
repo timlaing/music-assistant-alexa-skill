@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes are applied to the latest released version (see the repository's [Releases](https://github.com/timlaing/music-assistant-alexa-skill/releases) and the top-level `VERSION` file). Older releases and development builds are not backported; upgrade to the latest release to receive fixes.
+Security fixes are applied to the latest released version (see the repository's [Releases](https://github.com/timlaing/music-assistant-alexa-skill/releases)). Older releases and development builds are not backported; upgrade to the latest release to receive fixes.
 
 ## Reporting a vulnerability
 
@@ -23,7 +23,7 @@ For vulnerabilities in Amazon/AWS services or upstream AWS code, follow the [AWS
 
 This skill handles Alexa/LWA OAuth tokens, Music Assistant API credentials, and web UI/API Basic Auth credentials. When deploying it:
 
-- Persist and restrict access to `/data` (`/data/app-settings.json`, `/data/skill-deployment.json`, `/data/device_players.json`, `/data/.ask`); see [Configuration](docs/CONFIGURATION.md).
+- Persist and restrict access to credential and state directories: `/data` (`app-settings.json`, `skill-deployment.json`, `skill-access.json`, and `device_players.json` in the maintained add-on), plus `ASK_CREDENTIALS_DIR` / `/root/.ask` (mounted from `./ask_data` in Compose) for legacy ASK CLI credentials. For standalone deployments, set and persist `DEVICE_MAPPING_PATH` (otherwise device mappings default to `/app/instance_data/device_players.json` inside the container); see [Configuration](docs/CONFIGURATION.md).
 - Supply credentials through Docker secrets or a secret manager rather than environment literals or committed files; never commit `./secrets/*.txt`.
 - Use publicly trusted TLS for the skill and audio HTTPS endpoints, and keep the application ports internal behind a reverse proxy; see [Deployment](docs/DEPLOYMENT.md#public-https-and-nginx-proxy-manager).
 - Keep the `/status` and `/setup` pages private (through Home Assistant ingress or network access controls) where possible.

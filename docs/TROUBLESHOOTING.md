@@ -26,4 +26,4 @@ Next, Previous and StartOver route to the mapped MA player. Pause, Stop and Resu
 
 ## TLS and proxy checks
 
-Use a publicly trusted HTTPS certificate for the skill and stream hosts. Check that Amazon and the Echo can reach these endpoints from outside your LAN. If a proxy's TLS settings prevent connection, allow TLS 1.2 while investigating; the automated add-on checks do not establish compatibility with every TLS/proxy configuration. See the [public HTTPS and proxy guide](DEPLOYMENT.md#public-https-and-nginx-proxy-manager) for route details.
+Use a publicly trusted HTTPS certificate and confirm Amazon and the Echo can reach the endpoints from outside your LAN; see [TLS and proxy checks](DEPLOYMENT.md#tls-and-proxy-checks) and [Public HTTPS and Nginx Proxy Manager](DEPLOYMENT.md#public-https-and-nginx-proxy-manager).

@@ -112,7 +112,7 @@ Stable **1.2.0** includes merged [add-on PR #28](https://github.com/timlaing/mus
 
 - Optional `ma_api_url` (normally `http://<MA-LAN-IP>:8095`) and `ma_api_token` for mapped voice controls. These control API credentials are separate from the public stream URL and are unnecessary for basic playback.
 - `/devices` maps each opaque Alexa device ID to the actual MA `player_id`, rather than its display name. Next, previous and start-over route to MA; pause, stop and resume also synchronize mapped players, with one-shot suppression of commands echoed back by MA.
-- Device mappings persist at `/data/device_players.json`, deployment credentials/progress at `/data/skill-deployment.json`, and legacy ASK credentials at `/data/.ask`.
+- Device mappings persist at `/data/device_players.json` in the maintained add-on (standalone deployments should set and persist `DEVICE_MAPPING_PATH`), deployment credentials/progress at `/data/skill-deployment.json`, and legacy ASK credentials at `/root/.ask` (or `ASK_CREDENTIALS_DIR`).
 - `enable_apl` defaults to `false`; enable it for Echo Show artwork and controls. `skip_url_validation` defaults to `false`; skipping the local check does not remove Alexa's need for a reachable HTTPS stream.
 - Internal service port **5000** remains fixed when changing the host port mapping. `/health` provides unauthenticated process liveness; status pages and APIs use the configured credentials.
 
