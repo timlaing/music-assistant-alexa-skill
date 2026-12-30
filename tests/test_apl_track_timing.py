@@ -336,7 +336,7 @@ def test_flow_track_with_ma_duration_is_bounded_with_skip_and_seek():
     "hint",
     [{"live": True}, {"mediaType": "radio"}, {"media_type": "radio"}],
 )
-def test_live_stream_with_ma_timing_shows_track_duration_without_seek(hint):
+def test_live_radio_hint_keeps_indeterminate_bar_without_seek(hint):
     shared_store.set_ma(
         {
             "streamUrl": STREAM,
@@ -351,9 +351,9 @@ def test_live_stream_with_ma_timing_shows_track_duration_without_seek(hint):
     document = _directive(builder).document
     item = document["mainTemplate"]["items"][0]
     assert item["liveStream"] is True
-    assert item["sliderType"] == "determinate"
+    assert item["sliderType"] == "indeterminate"
     assert item["audioControlType"] == "none"
-    assert item["durationMs"] == 395000
+    assert item["durationMs"] == 0
     slider = _slider(document)
     assert [command["when"] for command in slider["onUpCommand"]] == [
         "${!liveStream}"
@@ -363,25 +363,33 @@ def test_live_stream_with_ma_timing_shows_track_duration_without_seek(hint):
 
 
 @pytest.mark.parametrize(
-    ("payload", "live", "slider_type"),
+    ("payload", "live", "slider_type", "duration"),
     [
-        ({"durationMs": 350133}, False, "determinate"),
-        ({"durationMs": 350133, "live": False}, False, "determinate"),
-        ({"durationMs": 350133, "live": True}, True, "determinate"),
-        ({"durationMs": 350133, "mediaType": "track"}, False, "determinate"),
+        ({"durationMs": 350133}, False, "determinate", 350133),
+        ({"durationMs": 350133, "live": False}, False, "determinate", 350133),
+        ({"durationMs": 350133, "live": True}, True, "indeterminate", 0),
+        ({"durationMs": 350133, "mediaType": "track"}, False, "determinate", 350133),
         (
             {"durationMs": 350133, "mediaType": MediaType.RADIO},
             True,
-            "determinate",
+            "indeterminate",
+            0,
         ),
-        ({"durationMs": 0, "live": False}, True, "indeterminate"),
-        ({}, True, "indeterminate"),
+        (
+            {"durationMs": 350133, "live": False, "mediaType": "radio"},
+            False,
+            "determinate",
+            350133,
+        ),
+        ({"durationMs": 0, "live": False}, True, "indeterminate", 0),
+        ({}, True, "indeterminate", 0),
     ],
 )
-def test_flow_stream_classification_hints(payload, live, slider_type):
+def test_flow_stream_classification_hints(payload, live, slider_type, duration):
     info = data._metadata({"streamUrl": "https://ma/flow/s/q/i/Echo.wav", **payload})
     assert info["liveStream"] is live
     assert info["sliderType"] == slider_type
+    assert info["durationMs"] == duration
 
 
 def test_source_stream_stays_live_despite_duration():

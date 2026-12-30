@@ -48,8 +48,6 @@ _request_player_key = ContextVar("playback_player_key", default=None)
 _meta_lock = threading.Lock()
 _device_meta_sig = {}
 
-# MA's stream endpoint path segments (see also reachability._ONE_SHOT_SEGMENTS).
-LIVE_STREAM_SEGMENTS = ("flow", "source", "pluginsource", "announcement")
 # Non-queue source endpoints (line-in, plugin sources, announcements) are
 # unbounded even when a duration happens to be reported.
 SOURCE_STREAM_SEGMENTS = ("source", "pluginsource", "announcement")
@@ -66,8 +64,17 @@ def _media_type_value(media_type):
     return value.strip().lower() if isinstance(value, str) else ""
 
 
+def _explicit_live(live, media_type):
+    """True for explicit live/radio hints; live=false overrides media-type inference."""
+    if live is True:
+        return True
+    if live is False:
+        return False
+    return _media_type_value(media_type) in LIVE_MEDIA_TYPES
+
+
 def _is_live_stream(url, duration=0, live=None, media_type=None):
-    if live is True or _media_type_value(media_type) in LIVE_MEDIA_TYPES:
+    if _explicit_live(live, media_type):
         return True
     segments = [part for part in urlsplit(url or "").path.lower().split("/") if part]
     if any(part in SOURCE_STREAM_SEGMENTS for part in segments):
@@ -146,13 +153,21 @@ def _metadata(payload):
     # /alexa/push-url path (set_alexa) has no version, so its stamp stays 0.
     version = payload.get("version")
     live_flag = payload.get("live")
+    live_hint = live_flag if isinstance(live_flag, bool) else None
     media_type = payload.get("mediaType") or payload.get("media_type")
+    explicit_live = _explicit_live(live_hint, media_type)
     live_stream = _is_live_stream(
         url,
         duration,
-        live=live_flag if isinstance(live_flag, bool) else None,
+        live=live_hint,
         media_type=media_type,
     )
+    # Live radio has no seekable duration: even when MA reports a now-playing
+    # song length, keep the indeterminate bar and play/pause-only controls.
+    if explicit_live:
+        duration = 0
+        elapsed_sample = None
+        elapsed = 0
     return {
         "audioSources": url,
         "backgroundImageSource": image,

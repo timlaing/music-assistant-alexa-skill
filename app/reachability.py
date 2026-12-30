@@ -29,7 +29,7 @@ _AUDIO_CHECK = "Public audio delivery"
 _AUDIO_RANGE = {"Range": "bytes=0-4095"}
 
 # MA's stream endpoints are one-shot per playback session; keep in sync with
-# LIVE_STREAM_SEGMENTS in skill/data.py, plus /single/ (bounded or unbounded).
+# QUEUE_STREAM_SEGMENTS + SOURCE_STREAM_SEGMENTS in skill/data.py.
 # Exact path segments avoid matching ordinary file names like "my-flow-file".
 _ONE_SHOT_SEGMENTS = frozenset(
     ("flow", "single", "source", "pluginsource", "announcement")
