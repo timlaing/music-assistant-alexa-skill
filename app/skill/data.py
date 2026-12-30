@@ -40,6 +40,7 @@ DEVICE_NOT_MAPPED_MSG = _(
 MA_COMMAND_FAILED_MSG = _("Sorry, I could not reach Music Assistant to skip the track.")
 
 _request_info = ContextVar("playback_metadata", default=None)
+_request_player_key = ContextVar("playback_player_key", default=None)
 
 # Per-device metadata signatures so APL refresh only emits ExecuteCommands
 # when this Echo's own track metadata changed (issue #189).
@@ -148,9 +149,19 @@ def _metadata(payload):
     }
 
 
-def select_stream(payload):
-    """Pin one player's stream and metadata to this Alexa response."""
+def select_stream(payload, player_key=None):
+    """Pin one player's stream, metadata and snapshot key to this Alexa response."""
     _request_info.set(_metadata(payload))
+    _request_player_key.set(
+        player_key
+        or (payload or {}).get("playerId")
+        or shared_store.extract_player_key((payload or {}).get("streamUrl"))
+    )
+
+
+def get_player_key():
+    """Return the `_player_snapshots` key for the currently pinned stream."""
+    return _request_player_key.get()
 
 
 def _resolve_payload(device_id=None, prefer_latest=False):
@@ -183,8 +194,8 @@ def begin_request(device_id=None, prefer_latest=False):
     device pins its bound player's push, or the latest push on a fresh play
     (``prefer_latest``), exactly as before.
     """
-    payload, _ = _resolve_payload(device_id, prefer_latest=prefer_latest)
-    select_stream(payload)
+    payload, player_key = _resolve_payload(device_id, prefer_latest=prefer_latest)
+    select_stream(payload, player_key)
     return payload
 
 
@@ -204,8 +215,10 @@ def get_latest(device_id=None, prefer_latest=False, track_changes=False):
     """
     payload = begin_request(device_id, prefer_latest=prefer_latest)
     info = get_info()
-    player_key = (payload or {}).get("playerId") or shared_store.extract_player_key(
-        info.get("audioSources")
+    player_key = (
+        _request_player_key.get()
+        or (payload or {}).get("playerId")
+        or shared_store.extract_player_key(info.get("audioSources"))
     )
     sig = (
         (payload or {}).get("version"),

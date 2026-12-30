@@ -60,8 +60,10 @@ def isolated_state(monkeypatch, tmp_path):
 
     app.extensions.pop("skill_deployment", None)
     data._request_info.set(None)
+    data._request_player_key.set(None)
     yield
     data._request_info.set(None)
+    data._request_player_key.set(None)
 
 
 @pytest.fixture

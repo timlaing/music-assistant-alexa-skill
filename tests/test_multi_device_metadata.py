@@ -166,3 +166,38 @@ def test_empty_snapshot_does_not_record_signature():
     assert empty["changed"] is True
     assert empty["info"]["audioSources"] == ""
     assert "echo-empty" not in data._device_meta_sig
+
+
+def test_explicit_player_id_binds_to_snapshot_key(client):
+    """Bind to the snapshot's playerId, not the URL filename (issue #189 review)."""
+    push(
+        client,
+        streamUrl="http://ma.local:8097/flow/s/q/i/kitchen-uuid.mp3",
+        title="Kitchen Track",
+        playerId="Kitchen",
+    )
+    response = invoke(event("IntentRequest", device="echo-dot", intent="PlayAudio"))
+    assert response["directives"][0]["audioItem"]["stream"]["url"].endswith(
+        "/kitchen-uuid.mp3"
+    )
+    assert shared_store.get_device_player("echo-dot") == "Kitchen"
+
+    push(client, streamUrl=LIVING, title="Other Track")
+    result = data.get_latest(device_id="echo-dot", track_changes=True)
+    assert result["changed"] is False
+    assert result["info"]["primaryText"] == "Kitchen Track"
+
+
+def test_audio_data_without_device_keeps_request_pin(client):
+    """No-arg audio_data must not replace the per-device snapshot with latest."""
+    mars = "http://ma.local:8097/flow/s/Mars/1/Mars.mp3"
+    venus = "http://ma.local:8097/flow/s/Venus/1/Venus.mp3"
+    device_mapping.set_player_for_device("echo-mars", "Mars")
+    push(client, streamUrl=mars, title="Song on Mars")
+    push(client, streamUrl=venus, title="Song on Venus")
+
+    assert invoke(
+        event("IntentRequest", device="echo-mars", intent="AMAZON.HelpIntent")
+    )
+    assert util.audio_data()["primaryText"] == "Song on Mars"
+    assert data.get_info()["primaryText"] == "Song on Mars"

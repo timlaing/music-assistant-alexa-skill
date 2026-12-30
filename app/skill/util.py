@@ -79,9 +79,12 @@ def replace_ip_in_url(url, hostname):
 def audio_data(request=None, device_id=None, prefer_latest=False):
     del request  # upstream PR #98 signature; device routing uses device_id.
     try:
-        result = data.get_latest(device_id=device_id, prefer_latest=prefer_latest)
-        if isinstance(result, dict) and isinstance(result.get("info"), dict):
-            return result["info"]
+        if device_id is not None or prefer_latest:
+            result = data.get_latest(device_id=device_id, prefer_latest=prefer_latest)
+            if isinstance(result, dict) and isinstance(result.get("info"), dict):
+                return result["info"]
+        # No device context: read the request's pinned snapshot without
+        # replacing it with the globally latest push (issue #189 review).
         return data.get_info()
     except Exception:
         return

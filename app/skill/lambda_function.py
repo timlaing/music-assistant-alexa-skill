@@ -292,9 +292,7 @@ class LaunchRequestOrPlayAudioHandler(AbstractRequestHandler):
             device_id=device_id,
         )
         if _play_succeeded(response):
-            shared_store.bind_device_player(
-                device_id, shared_store.extract_player_key(url)
-            )
+            shared_store.bind_device_player(device_id, data.get_player_key())
         return response
 
 
@@ -1047,9 +1045,7 @@ class PlayCommandHandler(AbstractRequestHandler):
             device_id=device_id,
         )
         if _play_succeeded(response):
-            shared_store.bind_device_player(
-                device_id, shared_store.extract_player_key(url)
-            )
+            shared_store.bind_device_player(device_id, data.get_player_key())
         return response
 
 
