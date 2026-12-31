@@ -509,6 +509,7 @@ class CancelOrStopIntentHandler(AbstractRequestHandler):
             _(data.STOP_MSG),
             handler_input.response_builder,
             device_id=_device_id_from(handler_input),
+            handler_input=handler_input,
         )
 
 
@@ -937,7 +938,7 @@ def _record_screen_report(player_id, components, stream_url, info=None):
 
 
 def _apply_live_actions(handler_input, player_id, actions, store):
-    """Apply MA's pending stream / pause / resume actions to AudioPlayer + APL."""
+    """Apply MA's pending stream and transport actions to the APL player."""
     from ask_sdk_model.interfaces.audioplayer import StopDirective
 
     rb = handler_input.response_builder
@@ -948,7 +949,6 @@ def _apply_live_actions(handler_input, player_id, actions, store):
         url = store["streamUrl"]
         after = actions[actions.index("stream") + 1 :]
         data.select_stream(store)
-        # util.play() emits RenderDocument + AudioPlayer.Play together.
         util.play(
             url=url,
             offset=0,
@@ -963,15 +963,15 @@ def _apply_live_actions(handler_input, player_id, actions, store):
         (action for action in reversed(after) if action in ("pause", "resume")), None
     )
     if last_control == "pause":
-        rb.add_directive(StopDirective())
+        if not apl.video_playback_enabled():
+            rb.add_directive(StopDirective())
         util.apl_set_paused(rb, True, handler_input=handler_input, device_id=device_id)
     elif last_control == "resume" and not stream_changed:
         url = store.get("streamUrl") or data.get_info().get("audioSources")
-        if url:
-            offset = util.get_resume_offset(device_id, url)
+        if url and not apl.video_playback_enabled():
             util.play(
                 url=url,
-                offset=offset,
+                offset=util.get_resume_offset(device_id, url),
                 text=None,
                 response_builder=rb,
                 supports_apl=True,
@@ -1074,7 +1074,11 @@ class APLUserEventHandler(AbstractRequestHandler):
         not loop on every refresh tick. AudioPlayer event responses (such as
         PlaybackStarted) do not allow APL directives, so re-assert only here.
         """
-        if not _supports_apl(handler_input) or not util.apl_enabled():
+        if (
+            apl.video_playback_enabled()
+            or not _supports_apl(handler_input)
+            or not util.apl_enabled()
+        ):
             return False
         expected = apl.last_rendered_token(device_id)
         if not expected:
@@ -1136,7 +1140,8 @@ def _apl_transport_pause(handler_input):
     from ask_sdk_model.interfaces.audioplayer import StopDirective
 
     rb = handler_input.response_builder
-    rb.add_directive(StopDirective())
+    if not apl.video_playback_enabled():
+        rb.add_directive(StopDirective())
     util.apl_set_paused(
         rb, True, handler_input=handler_input, device_id=_device_id_from(handler_input)
     )
@@ -1145,21 +1150,25 @@ def _apl_transport_pause(handler_input):
 def _apl_transport_play(handler_input):
     device_id = _device_id_from(handler_input)
     rb = handler_input.response_builder
-    url, _audio = _get_stream_url(handler_input.request_envelope.request)
-    if not url:
+    if not apl.video_playback_enabled():
+        url, _audio = _get_stream_url(handler_input.request_envelope.request)
+        if url:
+            _sync_to_ma_for_apl_transport(handler_input, "resume", "resume_apl")
+            util.play(
+                url=url,
+                offset=util.get_resume_offset(device_id, url),
+                text=None,
+                response_builder=rb,
+                supports_apl=True,
+                validate=False,
+                device_id=device_id,
+            )
+            return
         _sync_to_ma_unless_echo(handler_input, "resume")
         util.apl_set_paused(rb, False, handler_input=handler_input, device_id=device_id)
         return
     _sync_to_ma_for_apl_transport(handler_input, "resume", "resume_apl")
-    util.play(
-        url=url,
-        offset=util.get_resume_offset(device_id, url),
-        text=None,
-        response_builder=rb,
-        supports_apl=True,
-        validate=False,
-        device_id=device_id,
-    )
+    util.apl_set_paused(rb, False, handler_input=handler_input, device_id=device_id)
 
 
 def _apl_transport_skip(handler_input, command):
@@ -1267,10 +1276,11 @@ class PlayCommandHandler(AbstractRequestHandler):
 
         response = util.play(
             url=url,
-            offset=0,
+            offset=util.get_resume_offset(device_id, url),
             text=None,
             response_builder=handler_input.response_builder,
-            supports_apl=_supports_apl(handler_input),
+            # PlaybackController requests cannot return RenderDocument.
+            supports_apl=False,
             device_id=device_id,
         )
         if _play_succeeded(response):

@@ -30,11 +30,12 @@ from .apl import (
     add_apl,
     displayed_token,
     last_rendered_token,
+    video_playback_enabled,
 )
 
 
 def apl_enabled():
-    return get_setting("ENABLE_APL", "false").lower() in ("true", "1", "yes")
+    return get_setting("ENABLE_APL", "true").lower() in ("true", "1", "yes")
 
 
 # APL expressions for ExecuteCommands directives. Command `when` clauses are
@@ -405,6 +406,14 @@ def apl_set_paused(
         return
     paused = bool(paused)
     commands = _apl_paused_commands(paused)
+    if video_playback_enabled():
+        commands.append(
+            {
+                "type": "ControlMedia",
+                "componentId": "videoPlayer",
+                "command": "pause" if paused else "play",
+            }
+        )
     commands.extend(
         _apl_set("checked", not paused, component_id=button_id)
         for button_id in _APL_TRANSPORT_BUTTONS
@@ -433,12 +442,10 @@ def play(
     url, error = _validated_stream_url(url, response_builder, validate=validate)
     if error is not None:
         return error
-    # RenderDocument and AudioPlayer.Play go together when APL is enabled:
-    # the screen shows artwork/progress while native AudioPlayer streams MA's
-    # audio (no hidden APL Video/ExoPlayer path).
     if supports_apl and apl_enabled():
         add_apl(response_builder, device_id=device_id, initial_offset_ms=offset)
-    _add_play_directive(response_builder, url, offset)
+    if not video_playback_enabled():
+        _add_play_directive(response_builder, url, offset)
     if any(
         isinstance(d, RenderDocumentDirective)
         for d in (response_builder.response.directives or [])
@@ -449,6 +456,8 @@ def play(
         # true would end the session and drop those UserEvents.
         response_builder.set_should_end_session(None)
     else:
+        if video_playback_enabled():
+            _add_play_directive(response_builder, url, offset)
         response_builder.set_should_end_session(True)
 
     if text:
@@ -515,9 +524,34 @@ def play_later(url, response_builder, expected_previous_token=None):
     return response_builder.response
 
 
-def stop(text, response_builder, device_id=None):
-    response_builder.add_directive(StopDirective())
-    apl_set_paused(response_builder, True, device_id=device_id)
+def stop(text, response_builder, device_id=None, handler_input=None):
+    if (
+        video_playback_enabled()
+        and apl_enabled()
+        and (
+            not handler_input
+            or handler_input.attributes_manager.request_attributes.get(
+                "supports_apl", False
+            )
+        )
+    ):
+        add_apl_commands(
+            response_builder,
+            [
+                {
+                    "type": "ControlMedia",
+                    "componentId": "videoPlayer",
+                    "command": "pause",
+                }
+            ],
+            token=displayed_token(handler_input) if handler_input else None,
+            device_id=device_id,
+        )
+        response_builder.set_should_end_session(None)
+    else:
+        response_builder.add_directive(StopDirective())
+        if not video_playback_enabled():
+            apl_set_paused(response_builder, True, device_id=device_id)
 
     if text:
         response_builder.speak(text)
@@ -587,9 +621,15 @@ def pause(
                 except Exception:
                     logging.exception("Failed to re-render APL on session new")
                     return response_builder.set_should_end_session(False).response
-            response_builder.add_directive(StopDirective())
-            apl_set_paused(response_builder, True, device_id=device_id)
-            response_builder.set_should_end_session(False)
+            if not video_playback_enabled():
+                response_builder.add_directive(StopDirective())
+                apl_set_paused(response_builder, True, device_id=device_id)
+                response_builder.set_should_end_session(False)
+            elif session_new:
+                response_builder.set_should_end_session(None)
+            else:
+                apl_set_paused(response_builder, True, device_id=device_id)
+                response_builder.set_should_end_session(None)
         except Exception:
             logging.exception(
                 "Failed to pause AudioPlayer / update APL; falling back to Stop"

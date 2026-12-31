@@ -222,6 +222,20 @@ def set_ma(payload):
     with _lock:
         _version += 1
         player = payload.get("playerId") or player_from_stream(payload.get("streamUrl"))
+        if not payload.get("playerId") and player and player not in _player_snapshots:
+            # A metadata-only push from the alexa_devices provider can omit
+            # playerId while its stream filename carries the Echo serial instead
+            # of the MA player id. Match the existing snapshot by stream path so
+            # the richer track metadata updates the same player slot.
+            key = stream_key(payload.get("streamUrl"))
+            if key:
+                for known, snapshot in _player_snapshots.items():
+                    if (
+                        snapshot.get("playerId") == known
+                        and stream_key(snapshot.get("streamUrl")) == key
+                    ):
+                        player = known
+                        break
 
         # Get the previous snapshot for this player (if any) to preserve streamFirstSeen
         old_snapshot = _player_snapshots.get(player) if player else None

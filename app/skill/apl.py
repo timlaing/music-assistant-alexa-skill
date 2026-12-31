@@ -26,7 +26,17 @@ def _load_apl_template():
     """Load the APL document template from JSON file."""
     template_path = os.path.join(os.path.dirname(__file__), "apl_document.json")
     with open(template_path, "r") as f:
-        return json.load(f)
+        document = json.load(f)
+    if not video_playback_enabled():
+        document["layouts"]["AudioPlayer"]["item"][0]["items"][2]["items"][1][
+            "items"
+        ].pop()
+    return document
+
+
+def video_playback_enabled():
+    """Opt in to the local APL media playback experiment."""
+    return os.environ.get("APL_VIDEO_PLAYBACK") == "1"
 
 
 def _set_autoplay(apl_document, autoplay):
@@ -38,6 +48,8 @@ def _set_autoplay(apl_document, autoplay):
         slider_container[0]["items"][0]["item"][1]["autoplay"] = autoplay
         slider_container[0]["items"][0]["item"][2]["autoplay"] = autoplay
         slider_container[2]["items"][1]["autoplay"] = autoplay
+        if video_playback_enabled():
+            slider_container[3]["autoplay"] = autoplay
     except (KeyError, IndexError):
         logging.debug("Could not set transport autoplay in APL template")
 

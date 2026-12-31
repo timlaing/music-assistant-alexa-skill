@@ -589,7 +589,7 @@ def test_runtime_visibility_transitions_on_one_rendered_document(monkeypatch):
 
     bounded_controls = containers[0]["items"][0]["item"][1]
     live_controls = containers[0]["items"][0]["item"][2]
-    indeterminate_controls = containers[2]["items"][1]
+    indeterminate_controls = containers[2]["items"][3]
     assert bounded_controls["display"] == "${!liveStream ? 'normal' : 'none'}"
     assert (
         bounded_controls["secondaryControls"]
@@ -613,7 +613,7 @@ def test_runtime_visibility_transitions_on_one_rendered_document(monkeypatch):
         indeterminate_controls["playPauseToggleButtonId"]
         == "indeterminatePlayPauseToggleButtonId"
     )
-    assert containers[2]["items"][0]["progressBarType"] == "indeterminate"
+    assert containers[2]["items"][1]["progressBarType"] == "indeterminate"
     assert {
         bounded_controls["playPauseToggleButtonId"],
         live_controls["playPauseToggleButtonId"],

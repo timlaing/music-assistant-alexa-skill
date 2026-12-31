@@ -51,10 +51,13 @@ def recorded_commands(monkeypatch):
     return calls
 
 
-def test_launch_with_apl_emits_render_document_and_audioplayer_play(
-    client, monkeypatch
+@pytest.mark.parametrize("video_playback", [False, True])
+def test_launch_with_apl_emits_expected_playback_directives(
+    client, monkeypatch, video_playback
 ):
     monkeypatch.setenv("ENABLE_APL", "true")
+    if video_playback:
+        monkeypatch.setenv("APL_VIDEO_PLAYBACK", "1")
     assert (
         client.post(
             "/ma/push-url",
@@ -72,10 +75,10 @@ def test_launch_with_apl_emits_render_document_and_audioplayer_play(
         == 200
     )
     response = invoke(event("LaunchRequest", apl=True))
-    assert _directive_types(response) == [
-        "Alexa.Presentation.APL.RenderDocument",
-        "AudioPlayer.Play",
-    ]
+    expected = ["Alexa.Presentation.APL.RenderDocument"]
+    if not video_playback:
+        expected.append("AudioPlayer.Play")
+    assert _directive_types(response) == expected
     document = response["directives"][0]["document"]
     item = document["mainTemplate"]["items"][0]
     assert item["primaryText"] == "Song"
@@ -84,6 +87,11 @@ def test_launch_with_apl_emits_render_document_and_audioplayer_play(
     # The slider starts at the same offset as AudioPlayer.Play (0 on launch).
     assert item["elapsedMs"] == 0
     assert item["timingAgeMs"] == 0
+    assert "shouldEndSession" not in response
+    if video_playback:
+        assert item["audioSources"] == STREAM
+        assert '"videoPlayer"' in json.dumps(document)
+        return
     stream = response["directives"][1]["audioItem"]["stream"]
     assert stream["offsetInMilliseconds"] == 0
     assert stream["url"] == STREAM
@@ -144,30 +152,50 @@ def test_transport_user_event_calls_ma_control(
     assert "shouldEndSession" not in response
 
 
-def test_transport_pause_stops_audioplayer_and_freezes_progress(
-    mapped_echo, recorded_commands, monkeypatch
+@pytest.mark.parametrize("video_playback", [False, True])
+def test_transport_pause_freezes_progress(
+    mapped_echo, recorded_commands, monkeypatch, video_playback
 ):
     monkeypatch.setenv("ENABLE_APL", "true")
+    if video_playback:
+        monkeypatch.setenv("APL_VIDEO_PLAYBACK", "1")
     response = invoke(_apl_event(arguments=["Transport", "pause"]))
-    assert _directive_types(response)[:2] == [
-        "AudioPlayer.Stop",
-        "Alexa.Presentation.APL.ExecuteCommands",
-    ]
+    expected = ["Alexa.Presentation.APL.ExecuteCommands"]
+    if not video_playback:
+        expected.insert(0, "AudioPlayer.Stop")
+    assert _directive_types(response)[: len(expected)] == expected
     commands = _commands(response)
+    if video_playback:
+        assert {
+            "type": "ControlMedia",
+            "componentId": "videoPlayer",
+            "command": "pause",
+        } in commands
     assert _property(commands, "paused") is True
     assert _property(commands, "checked", "playPauseToggleButtonId") is False
 
 
-def test_transport_play_restarts_audioplayer_at_resume_offset(
-    mapped_echo, recorded_commands, monkeypatch
+@pytest.mark.parametrize("video_playback", [False, True])
+def test_transport_play_resumes_the_selected_player(
+    mapped_echo, recorded_commands, monkeypatch, video_playback
 ):
     monkeypatch.setenv("ENABLE_APL", "true")
+    if video_playback:
+        monkeypatch.setenv("APL_VIDEO_PLAYBACK", "1")
     shared_store.set_ma(
         {"streamUrl": STREAM, "playerId": "Echo Dot 1", "title": "Song"}
     )
     util.record_stopped_position("echo-1", STREAM, 12_345)
     response = invoke(_apl_event(arguments=["Transport", "play"]))
     assert recorded_commands == [("Echo Dot 1", "resume", None)]
+    if video_playback:
+        assert _directive_types(response) == ["Alexa.Presentation.APL.ExecuteCommands"]
+        assert {
+            "type": "ControlMedia",
+            "componentId": "videoPlayer",
+            "command": "play",
+        } in _commands(response)
+        return
     assert _directive_types(response) == [
         "Alexa.Presentation.APL.RenderDocument",
         "AudioPlayer.Play",

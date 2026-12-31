@@ -151,7 +151,7 @@ def settings():
         "endpoint": endpoint,
         "locale": locale,
         "certificate": certificate,
-        "apl": get_setting("ENABLE_APL", "false").lower() in ("true", "1", "yes", "on"),
+        "apl": get_setting("ENABLE_APL", "true").lower() in ("true", "1", "yes", "on"),
     }
 
 
@@ -604,6 +604,51 @@ def configure_package(files, manifest_path, config, existing):
     ):
         if not any(item.get("type") == interface for item in interfaces):
             interfaces.append({"type": interface})
+    if config["apl"]:
+        for item in interfaces:
+            if item.get("type") == "ALEXA_PRESENTATION_APL":
+                item["supportedViewports"] = [
+                    {
+                        "mode": "HUB",
+                        "shape": "ROUND",
+                        "minWidth": 100,
+                        "maxWidth": 599,
+                        "minHeight": 100,
+                        "maxHeight": 599,
+                    },
+                    {
+                        "mode": "HUB",
+                        "shape": "RECTANGLE",
+                        "minWidth": 960,
+                        "maxWidth": 1279,
+                        "minHeight": 100,
+                        "maxHeight": 599,
+                    },
+                    {
+                        "mode": "HUB",
+                        "shape": "RECTANGLE",
+                        "minWidth": 960,
+                        "maxWidth": 1279,
+                        "minHeight": 600,
+                        "maxHeight": 959,
+                    },
+                    {
+                        "mode": "HUB",
+                        "shape": "RECTANGLE",
+                        "minWidth": 1280,
+                        "maxWidth": 1920,
+                        "minHeight": 600,
+                        "maxHeight": 1279,
+                    },
+                    {
+                        "mode": "TV",
+                        "shape": "RECTANGLE",
+                        "minWidth": 960,
+                        "maxWidth": 960,
+                        "minHeight": 540,
+                        "maxHeight": 540,
+                    },
+                ]
     prefix = str(PurePosixPath(manifest_path).parent)
     prefix = "" if prefix == "." else prefix + "/"
     model_path = f"{prefix}interactionModels/custom/{locale}.json"

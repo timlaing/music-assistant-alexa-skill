@@ -512,10 +512,20 @@
                       "justifyContent": "end",
                       "items": [
                         {
+                          "type": "Container",
+                          "height": "@sliderMetadataHeight",
+                          "width": "100%"
+                        },
+                        {
                           "type": "AlexaProgressBar",
                           "progressBarType": "indeterminate",
                           "paddingTop": "@sliderPaddingTop",
                           "width": "${viewport.width - (@marginHorizontal*2)}"
+                        },
+                        {
+                          "type": "Container",
+                          "height": "@sliderMetadataHeight",
+                          "width": "100%"
                         },
                         {
                           "type": "AlexaTransportControls",
@@ -535,6 +545,22 @@
                           }
                         }
                       ]
+                    },
+                    {
+                      "type": "Video",
+                      "id": "videoPlayer",
+                      "width": 1,
+                      "height": 1,
+                      "position": "absolute",
+                      "audioTrack": "background",
+                      "autoplay": "${!paused}",
+                      "source": "${audioSources}",
+                      "onTimeUpdate": {
+                        "type": "SetValue",
+                        "componentId": "maReport",
+                        "property": "text",
+                        "value": "${event.currentTime}|${event.paused ? 'false' : 'true'}|0|${utcTime}"
+                      }
                     }
                   ]
                 }
@@ -590,6 +616,7 @@
         "primaryControlSize": "120dp",
         "secondaryControlSize": "92dp",
         "sliderIndeterminateHeight": "80dp",
+        "sliderMetadataHeight": "36dp",
         "sliderPaddingTop": "@spacingMedium",
         "trackInfoLeftPadding": "@spacingMedium",
         "transportLayoutMargins": "0"
