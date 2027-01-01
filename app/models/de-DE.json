@@ -43,9 +43,7 @@
             "spiel das hörbuch {query}",
             "starte das hörbuch {query}",
             "spiele das hörspiel",
-            "spiele das hörbuch",
-            "vorschläge",
-            "vorschläge bitte"
+            "spiele das hörbuch"
           ]
         },
         {
@@ -186,8 +184,7 @@
             "value": "Welches Hörspiel möchtest du hören?"
           }
         ]
-      }
-      ,
+      },
       {
         "id": "Elicit.Slot.PlayMusicDialogIntent.query",
         "variations": [
