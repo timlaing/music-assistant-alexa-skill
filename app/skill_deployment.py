@@ -627,7 +627,7 @@ def _configure_apl_interfaces(interfaces, config):
     if config["apl"]:
         for item in interfaces:
             if item.get("type") == "ALEXA_PRESENTATION_APL":
-                item["supportedViewports"] = _APL_SUPPORTED_VIEWPORTS
+                item["supportedViewports"] = copy.deepcopy(_APL_SUPPORTED_VIEWPORTS)
 
 
 def configure_package(files, manifest_path, config, existing):
