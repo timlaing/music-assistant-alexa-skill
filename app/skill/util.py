@@ -600,6 +600,31 @@ def _paused_offset_ms(player_id):
     return int(offset)
 
 
+def _pause_apl(response_builder, session_new, player_id, device_id):
+    """Render or update the APL screen for a pause; returns None on success."""
+    if session_new:
+        try:
+            add_apl(
+                response_builder,
+                start_paused=True,
+                paused_offset_ms=_paused_offset_ms(player_id),
+                device_id=device_id,
+            )
+        except Exception:
+            logging.exception("Failed to re-render APL on session new")
+            return response_builder.set_should_end_session(False).response
+    if not video_playback_enabled():
+        response_builder.add_directive(StopDirective())
+        apl_set_paused(response_builder, True, device_id=device_id)
+        response_builder.set_should_end_session(False)
+    elif session_new:
+        response_builder.set_should_end_session(None)
+    else:
+        apl_set_paused(response_builder, True, device_id=device_id)
+        response_builder.set_should_end_session(None)
+    return None
+
+
 def pause(
     text,
     response_builder,
@@ -610,26 +635,9 @@ def pause(
 ):
     if supports_apl and apl_enabled():
         try:
-            if session_new:
-                try:
-                    add_apl(
-                        response_builder,
-                        start_paused=True,
-                        paused_offset_ms=_paused_offset_ms(player_id),
-                        device_id=device_id,
-                    )
-                except Exception:
-                    logging.exception("Failed to re-render APL on session new")
-                    return response_builder.set_should_end_session(False).response
-            if not video_playback_enabled():
-                response_builder.add_directive(StopDirective())
-                apl_set_paused(response_builder, True, device_id=device_id)
-                response_builder.set_should_end_session(False)
-            elif session_new:
-                response_builder.set_should_end_session(None)
-            else:
-                apl_set_paused(response_builder, True, device_id=device_id)
-                response_builder.set_should_end_session(None)
+            result = _pause_apl(response_builder, session_new, player_id, device_id)
+            if result is not None:
+                return result
         except Exception:
             logging.exception(
                 "Failed to pause AudioPlayer / update APL; falling back to Stop"

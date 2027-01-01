@@ -217,44 +217,52 @@ def get_alexa():
         return deepcopy(_alexa)
 
 
+def _resolve_push_player(payload):
+    """Resolve the MA player id for a pushed payload."""
+    player = payload.get("playerId") or player_from_stream(payload.get("streamUrl"))
+    if payload.get("playerId") or not player or player in _player_snapshots:
+        return player
+    # A metadata-only push from the alexa_devices provider can omit
+    # playerId while its stream filename carries the Echo serial instead
+    # of the MA player id. Match the existing snapshot by stream path so
+    # the richer track metadata updates the same player slot.
+    key = stream_key(payload.get("streamUrl"))
+    if not key:
+        return player
+    for known, snapshot in _player_snapshots.items():
+        if (
+            snapshot.get("playerId") == known
+            and stream_key(snapshot.get("streamUrl")) == key
+        ):
+            return known
+    return player
+
+
+def _previous_stream_state(player, old_snapshot):
+    """Return (old_stream, old_first_seen) for a player's previous push."""
+    old_stream = None
+    old_first_seen = None
+    if old_snapshot:
+        old_stream = old_snapshot.get("streamUrl")
+        old_first_seen = old_snapshot.get("streamFirstSeen")
+        return old_stream, old_first_seen
+    if _ma and player and player == _ma.get("playerId"):
+        # Only use global _ma history if its playerId matches the resolved player
+        old_stream = _ma.get("streamUrl")
+        old_first_seen = _ma.get("streamFirstSeen")
+    return old_stream, old_first_seen
+
+
 def set_ma(payload):
     global _ma, _version
     with _lock:
         _version += 1
-        player = payload.get("playerId") or player_from_stream(payload.get("streamUrl"))
-        if not payload.get("playerId") and player and player not in _player_snapshots:
-            # A metadata-only push from the alexa_devices provider can omit
-            # playerId while its stream filename carries the Echo serial instead
-            # of the MA player id. Match the existing snapshot by stream path so
-            # the richer track metadata updates the same player slot.
-            key = stream_key(payload.get("streamUrl"))
-            if key:
-                for known, snapshot in _player_snapshots.items():
-                    if (
-                        snapshot.get("playerId") == known
-                        and stream_key(snapshot.get("streamUrl")) == key
-                    ):
-                        player = known
-                        break
+        player = _resolve_push_player(payload)
 
         # Get the previous snapshot for this player (if any) to preserve streamFirstSeen
         old_snapshot = _player_snapshots.get(player) if player else None
 
-        # Extract player-specific old stream for comparison
-        old_stream = None
-        if old_snapshot:
-            old_stream = old_snapshot.get("streamUrl")
-        elif _ma and player and player == _ma.get("playerId"):
-            # Only use global _ma history if its playerId matches the resolved player
-            old_stream = _ma.get("streamUrl")
-
-        # Extract player-specific old first_seen for comparison
-        old_first_seen = None
-        if old_snapshot:
-            old_first_seen = old_snapshot.get("streamFirstSeen")
-        elif _ma and player and player == _ma.get("playerId"):
-            # Only use global _ma history if its playerId matches the resolved player
-            old_first_seen = _ma.get("streamFirstSeen")
+        old_stream, old_first_seen = _previous_stream_state(player, old_snapshot)
 
         new_stream = payload.get("streamUrl")
         _ma = deepcopy(payload)

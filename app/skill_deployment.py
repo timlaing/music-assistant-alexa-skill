@@ -568,6 +568,68 @@ def _add_publishing_locale(locales, config, existing):
     locales[locale] = entry
 
 
+_APL_SUPPORTED_VIEWPORTS = [
+    {
+        "mode": "HUB",
+        "shape": "ROUND",
+        "minWidth": 100,
+        "maxWidth": 599,
+        "minHeight": 100,
+        "maxHeight": 599,
+    },
+    {
+        "mode": "HUB",
+        "shape": "RECTANGLE",
+        "minWidth": 960,
+        "maxWidth": 1279,
+        "minHeight": 100,
+        "maxHeight": 599,
+    },
+    {
+        "mode": "HUB",
+        "shape": "RECTANGLE",
+        "minWidth": 960,
+        "maxWidth": 1279,
+        "minHeight": 600,
+        "maxHeight": 959,
+    },
+    {
+        "mode": "HUB",
+        "shape": "RECTANGLE",
+        "minWidth": 1280,
+        "maxWidth": 1920,
+        "minHeight": 600,
+        "maxHeight": 1279,
+    },
+    {
+        "mode": "TV",
+        "shape": "RECTANGLE",
+        "minWidth": 960,
+        "maxWidth": 960,
+        "minHeight": 540,
+        "maxHeight": 540,
+    },
+]
+
+
+def _configure_apl_interfaces(interfaces, config):
+    """Ensure AUDIO_PLAYER (and APL when enabled) are present in interfaces."""
+    interfaces[:] = [
+        item
+        for item in interfaces
+        if item.get("type") != "ALEXA_PRESENTATION_APL" or config["apl"]
+    ]
+    for interface in ["AUDIO_PLAYER"] + (
+        ["ALEXA_PRESENTATION_APL"] if config["apl"] else []
+    ):
+        if not any(item.get("type") == interface for item in interfaces):
+            interfaces.append({"type": interface})
+    if config["apl"]:
+        for item in interfaces:
+            if item.get("type") == "ALEXA_PRESENTATION_APL":
+                item["supportedViewports"] = _APL_SUPPORTED_VIEWPORTS
+
+
 def configure_package(files, manifest_path, config, existing):
     files = copy.copy(files)
     manifest = json.loads(files[manifest_path])["manifest"]
@@ -594,61 +656,7 @@ def configure_package(files, manifest_path, config, existing):
     for region in custom.get("regions", {}).values():
         region["endpoint"] = copy.copy(endpoint)
     interfaces = custom.setdefault("interfaces", [])
-    interfaces[:] = [
-        item
-        for item in interfaces
-        if item.get("type") != "ALEXA_PRESENTATION_APL" or config["apl"]
-    ]
-    for interface in ["AUDIO_PLAYER"] + (
-        ["ALEXA_PRESENTATION_APL"] if config["apl"] else []
-    ):
-        if not any(item.get("type") == interface for item in interfaces):
-            interfaces.append({"type": interface})
-    if config["apl"]:
-        for item in interfaces:
-            if item.get("type") == "ALEXA_PRESENTATION_APL":
-                item["supportedViewports"] = [
-                    {
-                        "mode": "HUB",
-                        "shape": "ROUND",
-                        "minWidth": 100,
-                        "maxWidth": 599,
-                        "minHeight": 100,
-                        "maxHeight": 599,
-                    },
-                    {
-                        "mode": "HUB",
-                        "shape": "RECTANGLE",
-                        "minWidth": 960,
-                        "maxWidth": 1279,
-                        "minHeight": 100,
-                        "maxHeight": 599,
-                    },
-                    {
-                        "mode": "HUB",
-                        "shape": "RECTANGLE",
-                        "minWidth": 960,
-                        "maxWidth": 1279,
-                        "minHeight": 600,
-                        "maxHeight": 959,
-                    },
-                    {
-                        "mode": "HUB",
-                        "shape": "RECTANGLE",
-                        "minWidth": 1280,
-                        "maxWidth": 1920,
-                        "minHeight": 600,
-                        "maxHeight": 1279,
-                    },
-                    {
-                        "mode": "TV",
-                        "shape": "RECTANGLE",
-                        "minWidth": 960,
-                        "maxWidth": 960,
-                        "minHeight": 540,
-                        "maxHeight": 540,
-                    },
-                ]
+    _configure_apl_interfaces(interfaces, config)
     prefix = str(PurePosixPath(manifest_path).parent)
     prefix = "" if prefix == "." else prefix + "/"
     model_path = f"{prefix}interactionModels/custom/{locale}.json"
