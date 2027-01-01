@@ -116,7 +116,13 @@ _EPISODE_LABEL = re.compile(
 _NUMBERED_TITLE = re.compile(r"^\s*(\d+)\s*:\s*")
 
 
-_TRAILING_EPISODE = re.compile(r"^(.+?)\s+(\d+)\s*$")
+def _trailing_episode(query):
+    """Split a trailing decimal episode number off a spoken series name."""
+    parts = query.rstrip().rsplit(None, 1)
+    if len(parts) < 2:
+        return None
+    series, number = parts[0].rstrip(), parts[1]
+    return (series, int(number)) if series and number.isdecimal() else None
 
 
 _SERIES_CONJUNCTION = re.compile(r"\b(?:und|and)\b|&", re.I)
@@ -161,73 +167,89 @@ _GERMAN_TENS = {
 }
 
 
+def _german_under_hundred(word):
+    for numbers in (_GERMAN_UNITS, _GERMAN_TEENS, _GERMAN_TENS):
+        if word in numbers:
+            return numbers[word]
+    unit, sep, tens = word.partition("und")
+    if sep and unit in _GERMAN_UNITS and tens in _GERMAN_TENS:
+        if _GERMAN_UNITS[unit] > 0:
+            return _GERMAN_UNITS[unit] + _GERMAN_TENS[tens]
+    return None
+
+
+def _german_under_thousand(word):
+    hundreds, sep, suffix = word.partition("hundert")
+    if not sep:
+        return _german_under_hundred(word)
+    count = _GERMAN_UNITS.get(hundreds or "ein")
+    rest = _german_under_hundred(suffix.removeprefix("und")) if suffix else 0
+    return count * 100 + rest if count and rest is not None else None
+
+
+def _german_scaled(word, scale, multiplier):
+    count_word, sep, suffix = word.partition(scale)
+    if not sep:
+        return None
+    count = _german_under_thousand(count_word or "ein")
+    rest = _german_under_thousand(suffix.removeprefix("und")) if suffix else 0
+    return count * multiplier + rest if count and rest is not None else None
+
+
 def german_cardinal(value):
     """Parse German cardinal number words, including Alexa's spaced compounds."""
     key = normalized(value).replace("ue", "u").replace("oe", "o")
     if not key:
         return None
+    return (
+        _german_scaled(key, "tausend", 1000)
+        if "tausend" in key
+        else _german_under_thousand(key)
+    )
 
-    def under_hundred(word):
-        for numbers in (_GERMAN_UNITS, _GERMAN_TEENS, _GERMAN_TENS):
-            if word in numbers:
-                return numbers[word]
-        unit, sep, tens = word.partition("und")
-        if sep and unit in _GERMAN_UNITS and tens in _GERMAN_TENS:
-            if _GERMAN_UNITS[unit] > 0:
-                return _GERMAN_UNITS[unit] + _GERMAN_TENS[tens]
-        return None
 
-    def under_thousand(word):
-        hundreds, sep, suffix = word.partition("hundert")
-        if not sep:
-            return under_hundred(word)
-        count = _GERMAN_UNITS.get(hundreds or "ein")
-        rest = under_hundred(suffix.removeprefix("und")) if suffix else 0
-        if not count or rest is None:
-            return None
-        return count * 100 + rest
+_NON_GERMAN_NUMBER_CHAR = re.compile(r"[^a-zäöüß\s-]", re.I)
 
-    thousands, sep, suffix = key.partition("tausend")
-    if not sep:
-        return under_thousand(key)
-    count = under_thousand(thousands or "ein")
-    rest = under_thousand(suffix.removeprefix("und")) if suffix else 0
-    if not count or rest is None:
-        return None
-    return count * 1000 + rest
+
+def _labeled_episode(query, label):
+    tail = query[label.end() :]
+    boundary = _NON_GERMAN_NUMBER_CHAR.search(tail)
+    words = list(_GERMAN_WORD.finditer(tail))[:10]
+    for word in reversed(words):
+        end = word.end()
+        if boundary is not None and boundary.start() < end:
+            continue
+        value = german_cardinal(tail[:end])
+        if value is not None:
+            series = re.sub(
+                r"^(?:der|die|das)\s+(?=(?:der|die|das)\b)",
+                "",
+                query[: label.end()],
+                flags=re.I,
+            )
+            return f"{series} {value}{tail[end:]}"
+    return query
+
+
+def _trailing_spoken_episode(query):
+    boundary = _NON_GERMAN_NUMBER_CHAR.search(query)
+    for word in list(_GERMAN_WORD.finditer(query))[-10:]:
+        start = word.start()
+        if boundary is not None and boundary.start() >= start:
+            continue
+        prefix = query[:start].rstrip()
+        if not prefix or prefix.casefold() in {"der", "die", "das", "ein", "eine"}:
+            continue
+        value = german_cardinal(query[start:])
+        if value is not None:
+            return f"{prefix} {value}"
+    return query
 
 
 def normalize_spoken_episode(query):
     """Turn number words into digits only in episode-shaped voice requests."""
     label = _GERMAN_EPISODE_LABEL.search(query)
-    if label:
-        tail = query[label.end() :]
-        run = re.match(r"\s*[a-zäöüß]+(?:[\s-]+[a-zäöüß]+){0,9}", tail, re.I)
-        if run:
-            words = list(_GERMAN_WORD.finditer(run.group()))
-            for word in reversed(words):
-                value = german_cardinal(tail[: word.end()])
-                if value is not None:
-                    prefix = query[: label.end()]
-                    prefix = re.sub(
-                        r"^(?:der|die|das)\s+(?=(?:der|die|das)\b)",
-                        "",
-                        prefix,
-                        flags=re.I,
-                    )
-                    return f"{prefix} {value}{tail[word.end() :]}"
-        return query
-    run = re.search(r"[a-zäöüß]+(?:[\s-]+[a-zäöüß]+){0,9}\s*$", query, re.I)
-    if run:
-        for word in _GERMAN_WORD.finditer(run.group()):
-            start = run.start() + word.start()
-            prefix = query[:start].rstrip()
-            if not prefix or prefix.casefold() in {"der", "die", "das", "ein", "eine"}:
-                continue
-            value = german_cardinal(query[start:])
-            if value is not None:
-                return f"{prefix} {value}"
-    return query
+    return _labeled_episode(query, label) if label else _trailing_spoken_episode(query)
 
 
 def series_key(value):
@@ -253,8 +275,8 @@ def audiobook_request_parts(query):
     """Also accept a spoken series followed directly by an episode number."""
     query = normalize_spoken_episode(query)
     series, episode, title = audiobook_parts(query)
-    if episode is None and (match := _TRAILING_EPISODE.match(query)):
-        return series_key(match.group(1)), int(match.group(2)), ""
+    if episode is None and (trailing := _trailing_episode(query)):
+        return series_key(trailing[0]), trailing[1], ""
     return series, episode, title
 
 
@@ -283,7 +305,7 @@ def compact_episode_query(query):
         if not prefix:
             return None
         raw = f"{prefix} {match.group(1)} {query[match.end() :]}"
-    elif _TRAILING_EPISODE.match(query):
+    elif _trailing_episode(query):
         raw = query
     else:
         return None
