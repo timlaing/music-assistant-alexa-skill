@@ -268,14 +268,8 @@ def _ask_manifest_html(sid, mf_out, skill_host, testing_enabled):
 
 def _deployment_status_html():
     """Last-deployment summary; shown only for a verified deployment."""
-    instance = manager()
-    deployment = instance.public_status()
-    current = instance.state.get("deployed_settings")
-    try:
-        matches = current == settings() if current else False
-    except DeploymentError:
-        matches = False
-    if not (deployment.get("phase") == "complete" and matches):
+    deployment, _, ready = _deployment_facts()
+    if not ready:
         return ""
     return (
         '<span class="led green"></span> Amazon verified deployment'

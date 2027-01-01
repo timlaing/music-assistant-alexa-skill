@@ -720,6 +720,10 @@ class DeploymentManager:
                     "Amazon may have accepted an import without returning its recovery ID. Further deployments are blocked; reconcile the operation with Amazon before retrying."
                 )
             result.update(
+                apl_deployment_needed=(self.state.get("deployed_settings") or {}).get(
+                    "apl"
+                )
+                is False,
                 import_unknown=bool(self.state.get("import_unknown")),
                 connected=ready,
                 configuration_error=error,
@@ -1603,7 +1607,7 @@ class DeploymentManager:
                 for endpoint in endpoints
             )
             or "AUDIO_PLAYER" not in interfaces
-            or "ALEXA_PRESENTATION_APL" not in interfaces
+            or ("ALEXA_PRESENTATION_APL" in interfaces) != config.get("apl", True)
         ):
             raise DeploymentError(
                 "Amazon configuration did not match the approved endpoint/interfaces. Review and retry."
@@ -1790,6 +1794,7 @@ def _save_settings():
             raise SettingsError(
                 "Wait for the current deployment operation before saving settings."
             )
+        previous_values = store().public()
         try:
             previous_key = config_key()
         except (DeploymentError, ValueError):
@@ -1800,10 +1805,25 @@ def _save_settings():
         except (DeploymentError, ValueError):
             current_key = None
         # Keep pending sign-in for unrelated edits; OAuth binds to its own config.
-        changes = {"review": None}
+        changes = {}
+        deployment_fields = (
+            "locale",
+            "skill_certificate_type",
+            "skill_certificate_pem",
+        )
+        if previous_values["skill_endpoint"] != result["skill_endpoint"] or any(
+            previous_values["values"][field] != result["values"][field]
+            for field in deployment_fields
+        ):
+            changes["review"] = None
         if previous_key != current_key:
             changes["oauth"] = {}
-        instance.update(**changes)
+            changes["review"] = None
+        submitted = request.get_json()["values"]
+        if submitted.keys() & {"lwa_client_id", "lwa_client_secret"}:
+            changes["review"] = None
+        if changes:
+            instance.update(**changes)
     return jsonify(**result)
 
 

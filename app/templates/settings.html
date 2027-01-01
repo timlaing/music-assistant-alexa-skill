@@ -7,7 +7,8 @@
   <div class="ma-panelhead"><h2>Echo Show display</h2></div>
   <form id="settingsForm">
     <label class="ma-check"><input id="enable_apl" type="checkbox" /> Show artwork and controls on Echo Show</label>
-    <p class="ma-muted ma-small">Enables APL artwork, track metadata and on-screen playback controls alongside AudioPlayer on Echo Show and other APL-capable devices. Applies on the next playback request; your deployed skill already declares the APL interface.</p>
+    <p class="ma-muted ma-small">Shows artwork, track metadata and playback controls on compatible devices on the next playback request, once the Alexa skill supports APL.</p>
+    <p id="aplDeploymentNotice" class="ma-note" hidden>Your last deployment did not include APL. <a href="/setup/step/3">Review and deploy your skill</a> once to enable Echo Show display.</p>
     <section class="ma-formsection" aria-labelledby="credentials-heading">
       <h3 id="credentials-heading">API credentials</h3>
       <p class="ma-muted ma-small">Use these credentials in Music Assistant’s Alexa provider.</p>
@@ -103,6 +104,7 @@
     // /setup/status issues the CSRF cookie shared with /setup/settings.
     const status = await api("/setup/status");
     csrf = status.csrf;
+    el("aplDeploymentNotice").hidden = !status.apl_deployment_needed;
     renderSettings(await api("/setup/settings"));
     el("saveSettings").disabled = ["preparing", "running"].includes(status.phase);
   }

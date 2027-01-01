@@ -1581,7 +1581,9 @@ def test_settings_save_only_invalidates_sign_in_when_oauth_config_changes(
         json={"revision": current["revision"], "values": changes},
     )
     assert saved.status_code == 200
-    assert manager.state["review"] is None
+    assert manager.state["review"] == (
+        {"id": "old-review"} if "ma_hostname" in changes else None
+    )
     if invalidated:
         with pytest.raises(DeploymentError, match="expired"):
             manager.accept_callback(state, "code")

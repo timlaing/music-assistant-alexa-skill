@@ -1,6 +1,7 @@
 """Local runtime settings page: applies immediately, never triggers deployment."""
 
-from skill_deployment import settings
+from app import app
+from skill_deployment import manager, settings
 
 AUTH = {"Authorization": "Basic dGVzdC11c2VyOnRlc3QtcGFzc3dvcmQ="}
 
@@ -27,6 +28,10 @@ def test_settings_page_renders_runtime_fields_and_navigation(client):
 
 
 def test_settings_page_updates_apl_without_changing_deployment_settings(client):
+    review = {"id": "pending-review"}
+    with app.app_context():
+        manager().update(review=review, deployed_settings={**settings(), "apl": False})
+    assert client.get("/setup/status", headers=AUTH).json["apl_deployment_needed"]
     csrf = client.get("/setup/status", headers=AUTH).json["csrf"]
     before = settings()
     response = client.post(
@@ -41,3 +46,4 @@ def test_settings_page_updates_apl_without_changing_deployment_settings(client):
     assert response.status_code == 200
     assert response.json["values"]["enable_apl"] is True
     assert settings() == before
+    assert client.get("/setup/status", headers=AUTH).json["review"] == review
