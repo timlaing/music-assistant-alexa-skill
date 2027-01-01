@@ -581,14 +581,24 @@ async def audiobook_suggestions(client):
     candidates, _ = group_audiobooks(
         [item for item in library if getattr(item, "available", True)]
     )
-    by_key = {normalized(item.name): item for item in candidates if item.name}
+    remaining = [item for item in candidates if item.name]
     suggestions = []
     for item in recent:
-        name = getattr(item, "name", None)
-        key = normalized(name or "")
-        if key in by_key:
-            suggestions.append(by_key.pop(key))
-    remaining = list(by_key.values())
+        matches = [
+            candidate
+            for candidate in candidates
+            if media_identity_matches(candidate, item)
+        ]
+        if not matches:
+            key = normalized(getattr(item, "name", None) or "")
+            matches = [
+                candidate
+                for candidate in candidates
+                if key and normalized(candidate.name) == key
+            ]
+        if len(matches) == 1 and matches[0] in remaining:
+            suggestions.append(matches[0])
+            remaining.remove(matches[0])
     shuffle(remaining)
     suggestions.extend(remaining)
     logger.info(
@@ -929,7 +939,7 @@ async def find_free_music(client, query, kind):
             item for item in results.playlists if getattr(item, "available", True)
         ]
         relevant = [item for item in playlists if genre_matches(item.name, query)]
-        return "playlist", choose_playlist(relevant or playlists, query)
+        return "playlist", choose_playlist(relevant, query)
     results = await client.music.search(
         query,
         media_types=[
@@ -1478,17 +1488,22 @@ def current_station(queue):
     return media if getattr(media, "media_type", None) == MediaType.RADIO else None
 
 
-def station_matches(left, right):
+def media_identity_matches(left, right):
     """Match library references and provider references without guessing by name."""
 
     def identities(item):
-        keys = {(item.provider, item.item_id)}
+        provider = getattr(item, "provider", None)
+        item_id = getattr(item, "item_id", None)
+        keys = {(provider, item_id)} if provider and item_id else set()
         for mapping in getattr(item, "provider_mappings", []):
-            keys.add((mapping.provider_instance, mapping.item_id))
             keys.add((mapping.provider_instance, mapping.item_id))
         return keys
 
-    return bool(identities(left) & identities(right))
+    uri = getattr(left, "uri", None)
+    return bool(
+        (uri and uri == getattr(right, "uri", None))
+        or identities(left) & identities(right)
+    )
 
 
 async def saved_stations(client):
@@ -1535,7 +1550,11 @@ async def station_for(client, stations, action, query, current, queue):
         return named_station(stations, query)
     if action in ("next", "previous"):
         index = next(
-            (i for i, item in enumerate(stations) if station_matches(item, current)),
+            (
+                i
+                for i, item in enumerate(stations)
+                if media_identity_matches(item, current)
+            ),
             None,
         )
         if index is None:
@@ -1544,7 +1563,11 @@ async def station_for(client, stations, action, query, current, queue):
             )
         return stations[(index + (1 if action == "next" else -1)) % len(stations)]
     selected = next(
-        (item for item in stations if current and station_matches(item, current)),
+        (
+            item
+            for item in stations
+            if current and media_identity_matches(item, current)
+        ),
         None,
     )
     if selected is None:
@@ -1560,7 +1583,7 @@ async def station_for(client, stations, action, query, current, queue):
                 station
                 for previous in history
                 for station in stations
-                if station_matches(station, previous)
+                if media_identity_matches(station, previous)
             ),
             None,
         )
@@ -2116,6 +2139,8 @@ class VoiceMusicHandler(AbstractRequestHandler):
 
     def _dispatch(self, handler_input, response, player, name, query):
         resolved_item = None
+        if name == "AudiobookSuggestionsIntent" and not query.strip():
+            return self._suggest_audiobooks(response, player, handler_input)
         if name == "PlayAudiobookIntent" and is_audiobook_suggestion_query(query):
             return self._suggest_audiobooks(response, player, handler_input)
         if name in {"PlayAudiobookIntent", "AudiobookSuggestionsIntent"}:
