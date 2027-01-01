@@ -74,6 +74,7 @@
             }
           ],
           "samples": [
+            "musik bitte",
             "wähle musik",
             "wähle musik {query}",
             "ich möchte musik hören",

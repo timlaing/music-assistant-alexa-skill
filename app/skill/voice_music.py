@@ -939,7 +939,12 @@ async def find_free_music(client, query, kind):
             item for item in results.playlists if getattr(item, "available", True)
         ]
         relevant = [item for item in playlists if genre_matches(item.name, query)]
-        return "playlist", choose_playlist(relevant, query)
+        if not relevant:
+            raise ValueError("Keine passende Wiedergabeliste gefunden.")
+        exact = [
+            item for item in relevant if normalized(item.name) == normalized(query)
+        ]
+        return "playlist", choose(exact or relevant)
     results = await client.music.search(
         query,
         media_types=[
@@ -964,6 +969,8 @@ async def find_free_music(client, query, kind):
         if getattr(item, "available", True) and key and key in normalized(item.name)
     ]
     exact = [(kind, item) for kind, item in matches if normalized(item.name) == key]
+    if not exact and query.casefold().startswith("von "):
+        return "artist", await _resolve_item(client, query[4:].strip(), "artist")
     matches = exact or matches
     if len(matches) == 1:
         return matches[0]
