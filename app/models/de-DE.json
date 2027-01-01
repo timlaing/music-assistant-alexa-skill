@@ -47,6 +47,41 @@
           ]
         },
         {
+          "name": "AudiobookSuggestionsIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery",
+              "samples": ["{query}"]
+            }
+          ],
+          "samples": [
+            "vorschläge bitte",
+            "vorschläge",
+            "vorschläge {query}",
+            "vorschläge bitte {query}",
+            "empfiehl mir ein hörspiel",
+            "empfiehl mir ein hörbuch"
+          ]
+        },
+        {
+          "name": "PlayMusicDialogIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery",
+              "samples": ["{query}"]
+            }
+          ],
+          "samples": [
+            "musik bitte",
+            "wähle musik",
+            "wähle musik {query}",
+            "ich möchte musik hören",
+            "ich möchte musik hören {query}"
+          ]
+        },
+        {
           "name": "AMAZON.PauseIntent",
           "samples": []
         },
@@ -108,6 +143,36 @@
               }
             }
           ]
+        },
+        {
+          "name": "AudiobookSuggestionsIntent",
+          "confirmationRequired": false,
+          "prompts": {},
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery",
+              "confirmationRequired": false,
+              "elicitationRequired": false,
+              "prompts": {}
+            }
+          ]
+        },
+        {
+          "name": "PlayMusicDialogIntent",
+          "confirmationRequired": false,
+          "prompts": {},
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery",
+              "confirmationRequired": false,
+              "elicitationRequired": true,
+              "prompts": {
+                "elicitation": "Elicit.Slot.PlayMusicDialogIntent.query"
+              }
+            }
+          ]
         }
       ]
     },
@@ -118,6 +183,15 @@
           {
             "type": "PlainText",
             "value": "Welches Hörspiel möchtest du hören?"
+          }
+        ]
+      },
+      {
+        "id": "Elicit.Slot.PlayMusicDialogIntent.query",
+        "variations": [
+          {
+            "type": "PlainText",
+            "value": "Was möchtest du hören?"
           }
         ]
       }
