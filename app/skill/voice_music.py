@@ -1075,13 +1075,13 @@ async def _resolve_item(client, query, kind):
 
 
 async def _resolve_music(client, query, kind, recommended, locale):
-    """Return (media, name, announcement, first_chapter) without changing playback."""
+    """Resolve media, announcement and playback kind without changing playback."""
     if recommended:
         media, label = await recommended_seed(client)
         announcement = (
             "Playing " + label + "." if label else "Playing your recommendations."
         )
-        return media, label or "your music", announcement, None
+        return media, label or "your music", announcement, None, kind
     free_form = kind == "free"
     if free_form:
         kind, query = free_music_request(query)
@@ -1093,6 +1093,7 @@ async def _resolve_music(client, query, kind, recommended, locale):
             if is_german(locale)
             else "Playing your favorites.",
             None,
+            kind,
         )
     if free_form:
         kind, item = await find_free_music(client, query, kind)
@@ -1105,7 +1106,7 @@ async def _resolve_music(client, query, kind, recommended, locale):
         if not media:
             raise ValueError("I could not find tracks for that artist.")
     chapter = first_audiobook_chapter(item) if kind == "audiobook" else None
-    return media, item.name, announce(kind, item, locale), chapter
+    return media, item.name, announce(kind, item, locale), chapter, kind
 
 
 async def prepare_music(
@@ -1114,7 +1115,7 @@ async def prepare_music(
     """Resolve without changing playback, while Alexa can report search errors."""
     async with connection() as client:
         queue = await active_queue(client, player_id)
-        media, name, announcement, first_chapter = await _resolve_music(
+        media, name, announcement, first_chapter, resolved_kind = await _resolve_music(
             client, query, kind, recommended, locale
         )
         return {
@@ -1122,7 +1123,7 @@ async def prepare_music(
             "media": media,
             "name": name,
             "announcement": announcement,
-            "radio": recommended or kind == "track",
+            "radio": recommended or resolved_kind == "track",
             "recommended": recommended,
             "start_from_beginning": kind == "audiobook",
             "first_chapter": first_chapter,

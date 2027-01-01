@@ -1,6 +1,7 @@
 """German music dialogue and audiobook suggestions."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
@@ -21,20 +22,20 @@ def results(**items):
             "rock",
             "genre",
             results(playlists=[NS(name="Rock Classics"), NS(name="Rock")]),
-            "Rock",
+            {"Rock"},
         ),
         ("rock", "genre", results(playlists=[NS(name="Rockabye")]), None),
         (
             "rock",
             "genre",
             results(playlists=[NS(name="Rock Classics"), NS(name="Rock Hits")]),
-            "Rock",
+            {"Rock Classics", "Rock Hits"},
         ),
         (
             "Halo",
             "free",
             results(tracks=[NS(name="Halo"), NS(name="Halo Live")]),
-            "Halo",
+            {"Halo"},
         ),
         ("Unknown", "free", results(), None),
     ],
@@ -46,7 +47,7 @@ def test_free_music_matches(query, kind, search_results, expected):
             asyncio.run(v.find_free_music(client, query, kind))
     else:
         _, item = asyncio.run(v.find_free_music(client, query, kind))
-        assert item.name.startswith(expected)
+        assert item.name in expected
 
 
 @run_async
@@ -79,11 +80,31 @@ async def test_free_music_uses_favorites_path():
     client = NS(
         music=NS(get_library_tracks=AsyncMock(return_value=[NS(uri="test://track/1")]))
     )
-    media, _, announcement, _ = await v._resolve_music(
+    media, _, announcement, _, _ = await v._resolve_music(
         client, "Meine Lieblingslieder", "free", False, "de-DE"
     )
     assert media == ["test://track/1"]
     assert announcement == "Ich spiele deine Lieblingslieder."
+
+
+@pytest.mark.parametrize(
+    ("query", "radio"), [("Lied Halo", True), ("Album Halo", False)]
+)
+@run_async
+async def test_free_music_uses_resolved_kind_for_similar_mix(query, radio):
+    item = NS(name="Halo", uri="test://halo")
+    client = NS(
+        music=NS(search=AsyncMock(return_value=results(tracks=[item], albums=[item]))),
+        player_queues=NS(get_active_queue=AsyncMock(return_value=NS(queue_id="echo"))),
+    )
+
+    @asynccontextmanager
+    async def connection():
+        yield client
+
+    with patch.object(v, "connection", connection):
+        selection = await v.prepare_music("echo", query, "free", locale="de-DE")
+    assert selection["radio"] is radio
 
 
 def test_music_dialog_elicits_query():
