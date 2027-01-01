@@ -9,6 +9,7 @@ NAV_ITEMS = (
     ("devices", "Devices"),
     ("invocations", "Invocations"),
     ("simulator", "Simulator"),
+    ("settings", "Settings"),
 )
 
 

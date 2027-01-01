@@ -11,7 +11,13 @@ import alexa_api as alexa_api
 import music_assistant_api as ma_api
 import swagger_ui as maa_swagger
 from app_settings import initialize
-from endpoints import devices_bp, invocations_bp, simulator_bp, status_bp
+from endpoints import (
+    devices_bp,
+    invocations_bp,
+    settings_bp,
+    simulator_bp,
+    status_bp,
+)
 from env_secrets import get_env_secret
 from flask import Flask, Response, g, jsonify, redirect, request, send_from_directory
 
@@ -385,7 +391,13 @@ register_setup(app)
 app.config["INTENT_LOGS"] = []
 app.config["INTENT_LOGS_MAXLEN"] = 500
 
-for blueprint in (status_bp, invocations_bp, simulator_bp, devices_bp):
+for blueprint in (
+    status_bp,
+    invocations_bp,
+    simulator_bp,
+    devices_bp,
+    settings_bp,
+):
     app.register_blueprint(blueprint)
 
 

@@ -469,6 +469,19 @@ def test_failed_import_not_enabled(deployment):
     assert manager.state.get("phase") != "complete"
 
 
+def test_apl_deployment_notice_survives_failed_import(deployment):
+    manager, amazon = deployment
+    manager.update(deployed_settings={**settings(), "apl": False})
+    amazon.import_status = "FAILED"
+    with pytest.raises(DeploymentError, match="package import failed"):
+        deploy(manager)
+    assert manager.public_status()["apl_deployment_needed"]
+
+    amazon.import_status = "SUCCEEDED"
+    manager.finish()
+    assert not manager.public_status()["apl_deployment_needed"]
+
+
 def test_restart_can_resume_accepted_import(deployment):
     manager, amazon = deployment
     manager.prepare("vendor", SKILL, False)
@@ -557,22 +570,41 @@ def test_expired_review_and_settings_changes(deployment, monkeypatch):
     with pytest.raises(DeploymentError, match="expired"):
         manager.deploy(manager.state["review"]["id"])
     manager.prepare("vendor", SKILL, False)
-    monkeypatch.setenv("ENABLE_APL", "true")
+    monkeypatch.setenv("SKILL_CERTIFICATE_TYPE", "Wildcard")
     with pytest.raises(DeploymentError, match="settings changed"):
         manager.deploy(manager.state["review"]["id"])
 
 
-@pytest.mark.parametrize(
-    "apl,certificate", [("true", "Wildcard"), ("false", "Trusted")]
-)
-def test_apl_and_certificate_follow_options(deployment, monkeypatch, apl, certificate):
+@pytest.mark.parametrize("certificate", ["Wildcard", "Trusted"])
+def test_certificate_follows_options(deployment, monkeypatch, certificate):
     manager, _ = deployment
-    monkeypatch.setenv("ENABLE_APL", apl)
     monkeypatch.setenv("SKILL_CERTIFICATE_TYPE", certificate)
     manager.update(client_key=config_key())
     deploy(manager)
-    assert manager.state["deployed_settings"]["apl"] == (apl == "true")
     assert manager.state["deployed_settings"]["certificate"] == certificate
+
+
+@pytest.mark.parametrize("apl", ["true", "false"])
+def test_apl_is_local_runtime_setting_and_manifest_always_declares_it(
+    deployment, monkeypatch, apl
+):
+    manager, amazon = deployment
+    monkeypatch.setenv("ENABLE_APL", apl)
+    expected = settings()
+    assert "apl" not in expected
+    manager.prepare("vendor", SKILL, False)
+    # Toggling APL after a review must not invalidate the approved deployment.
+    monkeypatch.setenv("ENABLE_APL", "false" if apl == "true" else "true")
+    assert settings() == expected
+    manager.deploy(manager.state["review"]["id"])
+    assert "apl" not in manager.state["deployed_settings"]
+    manifest = json.loads(amazon.files["skill-package/skill.json"])["manifest"]
+    interfaces = {
+        item["type"]: item for item in manifest["apis"]["custom"]["interfaces"]
+    }
+    assert "AUDIO_PLAYER" in interfaces
+    assert "ALEXA_PRESENTATION_APL" in interfaces
+    assert interfaces["ALEXA_PRESENTATION_APL"]["supportedViewports"]
 
 
 @pytest.mark.parametrize(
@@ -1562,7 +1594,9 @@ def test_settings_save_only_invalidates_sign_in_when_oauth_config_changes(
         json={"revision": current["revision"], "values": changes},
     )
     assert saved.status_code == 200
-    assert manager.state["review"] is None
+    assert manager.state["review"] == (
+        {"id": "old-review"} if "ma_hostname" in changes else None
+    )
     if invalidated:
         with pytest.raises(DeploymentError, match="expired"):
             manager.accept_callback(state, "code")

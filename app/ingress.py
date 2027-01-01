@@ -19,6 +19,7 @@ def ui_path(path):
             "/devices",
             "/invocations",
             "/simulator",
+            "/settings",
             "/docs",
             "/openapi.json",
             "/assets",

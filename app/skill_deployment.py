@@ -151,7 +151,6 @@ def settings():
         "endpoint": endpoint,
         "locale": locale,
         "certificate": certificate,
-        "apl": get_setting("ENABLE_APL", "true").lower() in ("true", "1", "yes", "on"),
     }
 
 
@@ -612,22 +611,18 @@ _APL_SUPPORTED_VIEWPORTS = [
 ]
 
 
-def _configure_apl_interfaces(interfaces, config):
-    """Ensure AUDIO_PLAYER (and APL when enabled) are present in interfaces."""
-    interfaces[:] = [
-        item
-        for item in interfaces
-        if item.get("type") != "ALEXA_PRESENTATION_APL" or config["apl"]
-    ]
-    for interface in ["AUDIO_PLAYER"] + (
-        ["ALEXA_PRESENTATION_APL"] if config["apl"] else []
-    ):
+def _configure_apl_interfaces(interfaces):
+    """Ensure AUDIO_PLAYER and APL are declared with standard viewports.
+
+    APL rendering is a local runtime preference (ENABLE_APL); the deployed
+    manifest always declares the interface so toggling it needs no redeploy.
+    """
+    for interface in ("AUDIO_PLAYER", "ALEXA_PRESENTATION_APL"):
         if not any(item.get("type") == interface for item in interfaces):
             interfaces.append({"type": interface})
-    if config["apl"]:
-        for item in interfaces:
-            if item.get("type") == "ALEXA_PRESENTATION_APL":
-                item["supportedViewports"] = copy.deepcopy(_APL_SUPPORTED_VIEWPORTS)
+    for item in interfaces:
+        if item.get("type") == "ALEXA_PRESENTATION_APL":
+            item["supportedViewports"] = copy.deepcopy(_APL_SUPPORTED_VIEWPORTS)
 
 
 def configure_package(files, manifest_path, config, existing):
@@ -656,7 +651,7 @@ def configure_package(files, manifest_path, config, existing):
     for region in custom.get("regions", {}).values():
         region["endpoint"] = copy.copy(endpoint)
     interfaces = custom.setdefault("interfaces", [])
-    _configure_apl_interfaces(interfaces, config)
+    _configure_apl_interfaces(interfaces)
     prefix = str(PurePosixPath(manifest_path).parent)
     prefix = "" if prefix == "." else prefix + "/"
     model_path = f"{prefix}interactionModels/custom/{locale}.json"
@@ -725,6 +720,7 @@ class DeploymentManager:
                     "Amazon may have accepted an import without returning its recovery ID. Further deployments are blocked; reconcile the operation with Amazon before retrying."
                 )
             result.update(
+                apl_deployment_needed=self._apl_deployment_needed(),
                 import_unknown=bool(self.state.get("import_unknown")),
                 connected=ready,
                 configuration_error=error,
@@ -732,6 +728,12 @@ class DeploymentManager:
                 and result["phase"] not in BUSY,
             )
             return result
+
+    def _apl_deployment_needed(self):
+        return self.state.get(
+            "apl_deployment_needed",
+            (self.state.get("deployed_settings") or {}).get("apl") is False,
+        )
 
     def authorize(self, browser_nonce, oauth=None):
         """Build Amazon's consent URL from one oauth_config() snapshot.
@@ -1346,6 +1348,7 @@ class DeploymentManager:
             vendor_id=review["vendor"],
             creation_unknown=False,
             deployed_settings=review["settings"],
+            apl_deployment_needed=self._apl_deployment_needed(),
             # Unknown until Amazon's export confirms it: the previous value
             # must not outlive the window before _verify_deployed_package().
             live_invocation=None,
@@ -1608,7 +1611,7 @@ class DeploymentManager:
                 for endpoint in endpoints
             )
             or "AUDIO_PLAYER" not in interfaces
-            or ("ALEXA_PRESENTATION_APL" in interfaces) != config["apl"]
+            or ("ALEXA_PRESENTATION_APL" in interfaces) != config.get("apl", True)
         ):
             raise DeploymentError(
                 "Amazon configuration did not match the approved endpoint/interfaces. Review and retry."
@@ -1704,6 +1707,7 @@ class DeploymentManager:
             ) from exc
         self.update(
             phase="complete",
+            apl_deployment_needed=config.get("apl") is False,
             message="Amazon confirmed the import, approved package, endpoint and development enablement. Test playback on your Echo.",
             verified_at=time.time(),
             import_path=None,
@@ -1795,6 +1799,7 @@ def _save_settings():
             raise SettingsError(
                 "Wait for the current deployment operation before saving settings."
             )
+        previous_values = store().public()
         try:
             previous_key = config_key()
         except (DeploymentError, ValueError):
@@ -1805,10 +1810,26 @@ def _save_settings():
         except (DeploymentError, ValueError):
             current_key = None
         # Keep pending sign-in for unrelated edits; OAuth binds to its own config.
-        changes = {"review": None}
+        changes = {}
+        deployment_fields = (
+            "locale",
+            "skill_certificate_type",
+            "skill_certificate_pem",
+        )
+        if previous_values["skill_endpoint"] != result["skill_endpoint"] or any(
+            previous_values["values"][field] != result["values"][field]
+            for field in deployment_fields
+        ):
+            changes["review"] = None
         if previous_key != current_key:
             changes["oauth"] = {}
-        instance.update(**changes)
+            changes["review"] = None
+        submitted = request.get_json()["values"]
+        if submitted.keys() & {"lwa_client_id", "lwa_client_secret"}:
+            changes["review"] = None
+        if changes:
+            instance.update(**changes)
+        result["apl_deployment_needed"] = instance._apl_deployment_needed()
     return jsonify(**result)
 
 

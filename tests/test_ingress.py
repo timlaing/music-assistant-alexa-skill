@@ -24,7 +24,13 @@ def test_ingress_pages_no_app_auth_and_urls_keep_prefix(client, monkeypatch):
     monkeypatch.setenv("HA_INGRESS_ENABLED", "true")
     monkeypatch.delenv("APP_USERNAME")
     monkeypatch.delenv("APP_PASSWORD")
-    for path in ("/status", "/setup/status", "/status/ma", "/status/alexa"):
+    for path in (
+        "/status",
+        "/settings",
+        "/setup/status",
+        "/status/ma",
+        "/status/alexa",
+    ):
         response = gateway(client, path)
         assert response.status_code == 200
         assert response.headers["X-Frame-Options"] == "SAMEORIGIN"
@@ -59,7 +65,7 @@ def test_ma_control_fields_sit_outside_advanced_settings(client, monkeypatch):
     setting was missing. This pins them to the main form.
     """
     monkeypatch.setenv("HA_INGRESS_ENABLED", "true")
-    page = gateway(client, "/setup/step/1").text
+    page = gateway(client, "/settings").text
 
     fields_start = page.index('id="ma_api_url"')
     token_index = page.index('id="ma_api_token"')
@@ -194,7 +200,7 @@ def test_cached_double_slash_ingress_entry_opens_status(client, monkeypatch):
 
 def test_status_and_setup_share_page_styling(client, monkeypatch):
     monkeypatch.setenv("HA_INGRESS_ENABLED", "true")
-    for path in ("/status", "/setup/step/1"):
+    for path in ("/status", "/setup/step/1", "/settings"):
         response = gateway(client, path)
         # Both pages render the shared shell with the packaged stylesheet
         # and shell script, referenced through the trusted ingress prefix.

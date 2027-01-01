@@ -224,6 +224,10 @@ def test_skill_row_html_states(client, monkeypatch):
     assert "Music Assistant" in html
     assert "Deployed" in html
     assert "Development skill · " in html
+    # Legacy "apl" in older deployment state is ignored (local runtime setting).
+    instance.state["deployed_settings"]["apl"] = False
+    with app.test_request_context("/status"):
+        assert "Deployed" in status._skill_row_html()
     # Settings changed after the deploy -> out of date.
     monkeypatch.setattr(status, "settings", lambda: {"endpoint": "https://other"})
     with app.test_request_context("/status"):
@@ -564,7 +568,7 @@ def test_status_html_page(client):
     assert "Recent activity" in body
     assert "ma-nav" in body
     assert '<a href="/status" aria-current="page">' in body
-    for other in ("/setup", "/devices", "/invocations", "/simulator"):
+    for other in ("/setup", "/devices", "/invocations", "/simulator", "/settings"):
         assert f'<a href="{other}" aria-current' not in body
     assert "__NAV__" not in body
     assert "__SKILL_HTML__" not in body
