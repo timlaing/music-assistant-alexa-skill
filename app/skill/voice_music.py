@@ -306,12 +306,12 @@ def audiobook_search_tokens(value):
     }
 
 
-def audiobook_matches_author_and_title(item, query, *, extra_names=()):
+def audiobook_matches_author_and_title(item, query, *, name):
     """Match a query such as Was ist was Eulen across author and title."""
     requested = audiobook_search_tokens(query)
     if not requested:
         return False
-    values = [getattr(item, "name", ""), *extra_names]
+    values = [name]
     authors = getattr(item, "authors", None) or []
     if isinstance(authors, str):
         authors = [authors]
@@ -445,24 +445,12 @@ def select_audiobook(candidates, query, *, aliases=()):
         # Deezer stores series/brand in authors and the episode title in
         # name. Match all spoken words across both fields, but keep this
         # token-based so multi-word queries can span author and title fields.
-        alias_names = {}
-        for candidate, name in aliases:
-            alias_names.setdefault(id(candidate), []).append(name)
         tiers.append(
             [
                 item
-                for item in candidates
-                if audiobook_matches_author_and_title(
-                    item, query, extra_names=alias_names.get(id(item), ())
-                )
-                and (
-                    episode is None
-                    or any(
-                        audiobook_parts(name)[1] == episode
-                        for name in [getattr(item, "name", "")]
-                        + alias_names.get(id(item), [])
-                    )
-                )
+                for item, name in names
+                if (episode is None or audiobook_parts(name)[1] == episode)
+                and audiobook_matches_author_and_title(item, query, name=name)
             ]
         )
     elif episode is not None:
@@ -800,22 +788,22 @@ def _audiobook_choice_labels(items):
     shown = items[:3]
     counts = {}
     for item in shown:
-        counts[item.name] = counts.get(item.name, 0) + 1
+        key = normalized(item.name)
+        counts[key] = counts.get(key, 0) + 1
     used = set(counts)
     seen = {}
     labels = []
     for item in shown:
-        base = item.name
-        if counts[base] > 1:
-            number = seen.get(base, 0) + 1
-            label = f"{base} ({number})"
-            while label in used:
+        key = normalized(item.name)
+        label = item.name
+        if counts[key] > 1:
+            number = seen.get(key, 0) + 1
+            label = f"{item.name} ({number})"
+            while normalized(label) in used:
                 number += 1
-                label = f"{base} ({number})"
-            seen[base] = number
-        else:
-            label = base
-        used.add(label)
+                label = f"{item.name} ({number})"
+            seen[key] = number
+        used.add(normalized(label))
         labels.append(label)
     return labels
 

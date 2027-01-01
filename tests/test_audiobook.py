@@ -304,6 +304,14 @@ def test_query_matches_author_and_alias_title_fields():
     )
 
 
+def test_query_does_not_combine_episode_and_title_from_different_aliases():
+    item = book("02: Eulen", authors=("Was ist was",))
+    with pytest.raises(v.AudiobookNotFound):
+        v.select_audiobook(
+            [item], "01: Was ist was Eulen", aliases=[(item, "01: Schiffe")]
+        )
+
+
 def test_series_episode_matching_rejects_unrelated_or_ambiguous_author():
     unrelated = book("Folge 113: Andere Geschichte", authors=("Andere Reihe",))
     with pytest.raises(v.AudiobookNotFound):
@@ -931,6 +939,13 @@ def test_audiobook_choice_accepts_compound_german_number():
     assert v.audiobook_choice_query("Reihe hundert eins") == "Reihe 101"
     assert v.audiobook_choice_query("Reihe hundert drei") == "Reihe 103"
     assert v.audiobook_choice(titles, "Reihe hundert eins") == titles[0]
+
+
+def test_ambiguous_labels_avoid_normalized_title_collisions():
+    items = [book("Asterix"), book("Asterix"), book("Asterix 2")]
+    labels = v._audiobook_choice_labels(items)
+    assert labels == ["Asterix (1)", "Asterix (3)", "Asterix 2"]
+    assert v.audiobook_choice_match(labels, "Asterix zwei") == 2
 
 
 def test_audiobook_choice_prefers_exact_literal_title():
