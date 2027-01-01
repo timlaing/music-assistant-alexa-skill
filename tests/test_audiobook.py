@@ -811,6 +811,32 @@ def test_audiobook_choice_resolves_stored_item_directly():
     assert hi.response_builder.speak.call_args.args[0] == selection["announcement"]
 
 
+def test_audiobook_suggestion_plays_selected_edition_without_search():
+    suggestion = book("Asterix", uri="deezer://audiobook/1")
+    hi = handler_input("AudiobookSuggestionsIntent", "")
+    hi.request_envelope.request.locale = "de-DE"
+    hi.attributes_manager = NS(session_attributes={})
+    reply = handler_input("PlayAudiobookIntent", "eins")
+    reply.request_envelope.request.locale = "de-DE"
+    reply.attributes_manager = hi.attributes_manager
+    handler = v.VoiceMusicHandler()
+    with (
+        patch.object(v.device_mapping, "get_route", return_value=("echo", "child")),
+        patch.object(v, "_suggestion_items", AsyncMock(return_value=[suggestion])),
+        patch.object(v, "start_after_answer"),
+        patch.object(
+            v,
+            "prepare_audiobook_item",
+            AsyncMock(return_value={"announcement": "Asterix"}),
+        ) as prepare_item,
+        patch.object(v, "prepare_music", AsyncMock()) as prepare_music,
+    ):
+        handler.handle(hi)
+        handler.handle(reply)
+    assert prepare_item.await_args.args[1]["uri"] == suggestion.uri
+    prepare_music.assert_not_awaited()
+
+
 def test_audiobook_choice_invalid_reprompts():
     hi = handler_input("PlayAudiobookIntent", "Unbekannt")
     hi.request_envelope.request.locale = "de-DE"

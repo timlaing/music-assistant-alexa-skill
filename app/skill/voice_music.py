@@ -581,22 +581,22 @@ async def audiobook_suggestions(client):
     candidates, _ = group_audiobooks(
         [item for item in library if getattr(item, "available", True)]
     )
-    by_key = {normalized(item.name): item.name for item in candidates if item.name}
-    titles = []
+    by_key = {normalized(item.name): item for item in candidates if item.name}
+    suggestions = []
     for item in recent:
         name = getattr(item, "name", None)
         key = normalized(name or "")
-        if key in by_key and by_key[key] not in titles:
-            titles.append(by_key[key])
-    remaining = [name for key, name in by_key.items() if name not in titles]
+        if key in by_key:
+            suggestions.append(by_key.pop(key))
+    remaining = list(by_key.values())
     shuffle(remaining)
-    titles.extend(remaining)
+    suggestions.extend(remaining)
     logger.info(
         "Audiobook suggestions user=%s candidates=%d",
         args.get("user", "authenticated user"),
-        len(titles),
+        len(suggestions),
     )
-    return titles[:3]
+    return suggestions[:3]
 
 
 async def find_audiobook(client, query):
@@ -657,7 +657,7 @@ async def find_audiobook(client, query):
         raise
 
 
-async def _suggestion_titles():
+async def _suggestion_items():
     async with connection() as client:
         return await audiobook_suggestions(client)
 
@@ -941,6 +941,7 @@ async def find_free_music(client, query, kind):
         limit=25,
         **user_args(),
     )
+    key = normalized(query)
     matches = [
         (kind, item)
         for kind, values in (
@@ -950,12 +951,10 @@ async def find_free_music(client, query, kind):
             ("playlist", results.playlists),
         )
         for item in values
-        if getattr(item, "available", True)
-        and (
-            normalized(item.name) == normalized(query)
-            or normalized(query) in normalized(item.name)
-        )
+        if getattr(item, "available", True) and key and key in normalized(item.name)
     ]
+    exact = [(kind, item) for kind, item in matches if normalized(item.name) == key]
+    matches = exact or matches
     if len(matches) == 1:
         return matches[0]
     if not matches:
@@ -1046,6 +1045,9 @@ async def _resolve_music(client, query, kind, recommended, locale):
             "Playing " + label + "." if label else "Playing your recommendations."
         )
         return media, label or "your music", announcement, None
+    free_form = kind == "free"
+    if free_form:
+        kind, query = free_music_request(query)
     if kind == "favorites":
         return (
             await favorite_tracks(client),
@@ -1053,9 +1055,8 @@ async def _resolve_music(client, query, kind, recommended, locale):
             "Playing your favorites.",
             None,
         )
-    if kind == "free":
-        free_kind, free_query = free_music_request(query)
-        kind, item = await find_free_music(client, free_query, free_kind)
+    if free_form:
+        kind, item = await find_free_music(client, query, kind)
     else:
         item = await _resolve_item(client, query, kind)
     media = item.uri
@@ -2096,16 +2097,21 @@ class VoiceMusicHandler(AbstractRequestHandler):
         return None, query, resolved_item
 
     def _empty_query_response(self, handler_input, response, name):
-        if name == "PlayAudiobookIntent":
+        if name in {"PlayAudiobookIntent", FREE_MUSIC_INTENT}:
             if is_german(
                 getattr(handler_input.request_envelope.request, "locale", None)
             ):
-                prompt = "Welches Hörspiel möchtest du hören?"
+                prompt = (
+                    "Was möchtest du hören?"
+                    if name == FREE_MUSIC_INTENT
+                    else "Welches Hörspiel möchtest du hören?"
+                )
                 response.speak(prompt)
                 response.ask(prompt)
                 response.add_directive(ElicitSlotDirective(slot_to_elicit="query"))
                 return response.set_should_end_session(False).response
-            return say(response, "Please say an audiobook or audio drama name.")
+            if name == "PlayAudiobookIntent":
+                return say(response, "Please say an audiobook or audio drama name.")
         return say(response, "Please say a song, artist, album or playlist name.")
 
     def _dispatch(self, handler_input, response, player, name, query):
@@ -2157,21 +2163,13 @@ class VoiceMusicHandler(AbstractRequestHandler):
 
     def _suggest_audiobooks(self, response, player, handler_input):
         try:
-            titles = run_now(lambda: _suggestion_titles(), 5)
+            items = run_now(_suggestion_items, 5)
         except Exception:
             logger.exception("Audiobook suggestions failed")
             return say(response, "Ich konnte gerade keine Hörspiel-Vorschläge finden.")
-        if not titles:
+        if not items:
             return say(response, "Ich habe noch keine passenden Hörspiel-Vorschläge.")
-        session = getattr(
-            getattr(handler_input, "attributes_manager", None),
-            "session_attributes",
-            None,
-        )
-        if session is not None:
-            session[AUDIOBOOK_CHOICES_KEY] = titles
-            session.pop(AUDIOBOOK_PENDING_ITEMS_KEY, None)
-        return ask_audiobook_choice(response, titles)
+        return self._offer_audiobook_choices(response, items, handler_input)
 
     def _start_radio(self, response, player, name, query):
         try:
@@ -2289,6 +2287,11 @@ class VoiceMusicHandler(AbstractRequestHandler):
             for item in getattr(exc, "candidates", [])
             if getattr(item, "name", None)
         ]
+        if not candidates or handler_input is None:
+            return None
+        return self._offer_audiobook_choices(response, candidates, handler_input)
+
+    def _offer_audiobook_choices(self, response, candidates, handler_input):
         labels = _audiobook_choice_labels(candidates)
         items = []
         for item in candidates[:3]:
@@ -2307,8 +2310,6 @@ class VoiceMusicHandler(AbstractRequestHandler):
                     "first_chapter": first_audiobook_chapter(item),
                 }
             )
-        if not labels or handler_input is None:
-            return None
         session = getattr(
             getattr(handler_input, "attributes_manager", None),
             "session_attributes",
