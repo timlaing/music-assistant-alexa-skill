@@ -928,7 +928,8 @@ async def find_free_music(client, query, kind):
         playlists = [
             item for item in results.playlists if getattr(item, "available", True)
         ]
-        return "playlist", choose_playlist(playlists, query)
+        relevant = [item for item in playlists if genre_matches(item.name, query)]
+        return "playlist", choose_playlist(relevant or playlists, query)
     results = await client.music.search(
         query,
         media_types=[
@@ -950,13 +951,26 @@ async def find_free_music(client, query, kind):
         )
         for item in values
         if getattr(item, "available", True)
-        and normalized(item.name) == normalized(query)
+        and (
+            normalized(item.name) == normalized(query)
+            or normalized(query) in normalized(item.name)
+        )
     ]
     if len(matches) == 1:
         return matches[0]
     if not matches:
         raise ValueError("Keine eindeutige Musik gefunden.")
     raise ValueError("Mehrere passende Musiktitel gefunden.")
+
+
+def genre_matches(name, genre):
+    words = re.findall(r"[^\W_]+", name.casefold())
+    key = normalized(genre)
+    return any(
+        normalized(" ".join(words[index : index + size])) in {key, key + "musik"}
+        for index in range(len(words))
+        for size in (1, 2)
+    )
 
 
 async def active_queue(client, player_id):
