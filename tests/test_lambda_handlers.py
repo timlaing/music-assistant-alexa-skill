@@ -87,7 +87,7 @@ def test_play_audio_intent_without_stream_apologizes():
 def test_help_intent_keeps_session_open():
     push_stream()
     response = invoke(event("IntentRequest", intent="AMAZON.HelpIntent"))
-    assert "Welcome to" in _speech(response)
+    assert "Welcome to Music Assistant" in _speech(response)
     assert response["shouldEndSession"] is False
 
 
@@ -347,7 +347,7 @@ def test_unhandled_handler_error_hits_catch_all(monkeypatch):
     # CatchAllExceptionHandler speaks UNHANDLED_MSG and reprompts with HELP_MSG.
     assert "could not understand" in _speech(response)
     assert "reprompt" in response
-    assert "Welcome to" in response["reprompt"]["outputSpeech"]["ssml"]
+    assert "Welcome to Music Assistant" in response["reprompt"]["outputSpeech"]["ssml"]
 
 
 # ############################ helpers / interceptors ############################
