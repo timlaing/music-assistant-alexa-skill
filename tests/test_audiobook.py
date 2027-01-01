@@ -149,6 +149,7 @@ def test_episode_aware_exact_and_series_matching(query, names, expected):
         ("Die drei", "Die drei"),
         ("Die drei ???", "Die drei ???"),
         ("Die wilden Hühner zwei!", "Die wilden Hühner zwei!"),
+        ("Die wilden Hühner! zwei?", "Die wilden Hühner! zwei?"),
         ("Sieben", "Sieben"),
     ],
 )

@@ -232,15 +232,15 @@ def _labeled_episode(query, label):
 
 
 def _trailing_spoken_episode(query):
-    boundary = _NON_GERMAN_NUMBER_CHAR.search(query)
     for word in list(_GERMAN_WORD.finditer(query))[-10:]:
         start = word.start()
-        if boundary is not None and boundary.start() >= start:
+        suffix = query[start:]
+        if _NON_GERMAN_NUMBER_CHAR.search(suffix):
             continue
         prefix = query[:start].rstrip()
         if not prefix or prefix.casefold() in {"der", "die", "das", "ein", "eine"}:
             continue
-        value = german_cardinal(query[start:])
+        value = german_cardinal(suffix)
         if value is not None:
             return f"{prefix} {value}"
     return query
