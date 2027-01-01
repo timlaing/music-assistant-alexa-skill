@@ -306,12 +306,12 @@ def audiobook_search_tokens(value):
     }
 
 
-def audiobook_matches_author_and_title(item, query):
+def audiobook_matches_author_and_title(item, query, *, extra_names=()):
     """Match a query such as Was ist was Eulen across author and title."""
     requested = audiobook_search_tokens(query)
     if not requested:
         return False
-    values = [getattr(item, "name", "")]
+    values = [getattr(item, "name", ""), *extra_names]
     authors = getattr(item, "authors", None) or []
     if isinstance(authors, str):
         authors = [authors]
@@ -445,14 +445,23 @@ def select_audiobook(candidates, query, *, aliases=()):
         # Deezer stores series/brand in authors and the episode title in
         # name. Match all spoken words across both fields, but keep this
         # token-based so multi-word queries can span author and title fields.
+        alias_names = {}
+        for candidate, name in aliases:
+            alias_names.setdefault(id(candidate), []).append(name)
         tiers.append(
             [
                 item
                 for item in candidates
-                if audiobook_matches_author_and_title(item, query)
+                if audiobook_matches_author_and_title(
+                    item, query, extra_names=alias_names.get(id(item), ())
+                )
                 and (
                     episode is None
-                    or audiobook_parts(getattr(item, "name", "") or "")[1] == episode
+                    or any(
+                        audiobook_parts(name)[1] == episode
+                        for name in [getattr(item, "name", "")]
+                        + alias_names.get(id(item), [])
+                    )
                 )
             ]
         )
