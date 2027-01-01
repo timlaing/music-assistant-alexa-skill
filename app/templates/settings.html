@@ -1,0 +1,157 @@
+{% extends 'base.html' %}
+{% block title %}Settings{% endblock %}
+{% block heading %}Settings{% endblock %}
+{% block description %}Local runtime options for this add-on. Saving takes effect immediately — no Amazon skill redeploy is needed.{% endblock %}
+{% block content %}
+<section class="ma-panel">
+  <div class="ma-panelhead"><h2>Echo Show display</h2></div>
+  <form id="settingsForm">
+    <label class="ma-check"><input id="enable_apl" type="checkbox" /> Show artwork and controls on Echo Show</label>
+    <p class="ma-muted ma-small">Enables APL artwork, track metadata and on-screen playback controls alongside AudioPlayer on Echo Show and other APL-capable devices. Applies on the next playback request; your deployed skill already declares the APL interface.</p>
+    <section class="ma-formsection" aria-labelledby="credentials-heading">
+      <h3 id="credentials-heading">API credentials</h3>
+      <p class="ma-muted ma-small">Use these credentials in Music Assistant’s Alexa provider.</p>
+      <label class="ma-field">API username<input id="api_username" autocomplete="off" placeholder="music-assistant" /></label>
+      <label class="ma-field"
+        >Replace API password<input id="api_password" type="password" autocomplete="new-password" placeholder="Saved · leave blank to keep" /><small id="api_password_hint"></small
+      ></label>
+      <div class="ma-actions"><button class="ma-button" id="showPassword" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg> Show saved password</button><output id="currentPassword" hidden></output></div>
+    </section>
+    <section class="ma-formsection" aria-labelledby="ma-control-heading">
+      <h3 id="ma-control-heading">Music Assistant control API</h3>
+      <p class="ma-muted ma-small">
+        Optional, and not needed for basic playback — but without them Music Assistant can’t report what it’s
+        playing, and several status checks stay <em>Unknown</em>. Set them to unlock the Now playing and Alexa
+        players checks, the player picker on Devices, voice pause/resume/stop, and recovery when a one-shot
+        stream URL has expired.
+      </p>
+      <label class="ma-field"
+        >Music Assistant API URL<input id="ma_api_url" type="url" placeholder="http://music-assistant:8095" /><small
+          >The local address of your Music Assistant server, normally port 8095.</small
+        ></label
+      >
+      <label class="ma-field"
+        >Music Assistant access token<input id="ma_api_token" type="password" autocomplete="new-password" placeholder="Saved · leave blank to keep" /><small id="ma_api_token_hint"></small
+      ></label
+      >
+      <label class="ma-check"><input id="clear_ma_api_token" type="checkbox" /> Remove saved Music Assistant token</label>
+    </section>
+    <details class="ma-detail">
+      <summary>Advanced connection settings</summary>
+      <label class="ma-check"><input id="skip_url_validation" type="checkbox" /> Skip stream URL validation</label>
+      <p>Leave validation enabled unless local routing prevents the add-on checking a stream your Echo can reach.</p>
+    </details>
+  </form>
+  <div class="ma-actions"><button class="ma-button ma-primary" id="saveSettings" type="submit" form="settingsForm">Save settings</button></div>
+  <output class="ma-toast" id="toast"></output>
+  <p class="ma-small ma-muted">Public routes, Alexa language, certificate and skill deployment are managed in <a href="/setup">Setup</a>.</p>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+  window.setupBase = {{ request.script_root|tojson }};
+</script>
+<script>
+  const el = (id) => document.getElementById(id);
+  const base = window.setupBase || "";
+  let csrf = "";
+  let revision = "";
+
+  async function api(path, payload) {
+    const response = await fetch(base + path, {
+      method: payload === undefined ? "GET" : "POST",
+      credentials: "same-origin",
+      headers:
+        payload === undefined
+          ? {}
+          : { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+      body: payload === undefined ? undefined : JSON.stringify(payload),
+    });
+    const body = await response.json();
+    if (!response.ok)
+      throw new Error(body.error || "Request failed. Reload and retry.");
+    return body;
+  }
+
+  function toast(text, kind) {
+    const box = el("toast");
+    box.textContent = text || "";
+    box.classList.toggle("is-error", kind === "error");
+  }
+
+  function renderSettings(body) {
+    revision = body.revision;
+    const values = body.values;
+    el("enable_apl").checked = values.enable_apl;
+    el("api_username").value = values.api_username;
+    el("ma_api_url").value = values.ma_api_url;
+    el("skip_url_validation").checked = values.skip_url_validation;
+    el("api_password").value = "";
+    el("api_password_hint").textContent = body.secrets_set.api_password
+      ? "Saved. Leave blank to keep the current value."
+      : "Not set.";
+    el("ma_api_token").value = "";
+    el("ma_api_token_hint").textContent = body.secrets_set.ma_api_token
+      ? "Saved. Leave blank to keep the current value."
+      : "Not set.";
+    el("clear_ma_api_token").checked = false;
+    el("currentPassword").hidden = true;
+    el("currentPassword").textContent = "";
+  }
+
+  async function load() {
+    // /setup/status issues the CSRF cookie shared with /setup/settings.
+    const status = await api("/setup/status");
+    csrf = status.csrf;
+    renderSettings(await api("/setup/settings"));
+    el("saveSettings").disabled = ["preparing", "running"].includes(status.phase);
+  }
+
+  el("settingsForm").onsubmit = (event) => {
+    event.preventDefault();
+    el("saveSettings").disabled = true;
+    toast("");
+    (async () => {
+      try {
+        const body = await api("/setup/settings", {
+          values: {
+            enable_apl: el("enable_apl").checked,
+            api_username: el("api_username").value,
+            api_password: el("api_password").value,
+            ma_api_url: el("ma_api_url").value,
+            ma_api_token: el("ma_api_token").value,
+            skip_url_validation: el("skip_url_validation").checked,
+          },
+          clear_secrets: el("clear_ma_api_token").checked
+            ? ["ma_api_token"]
+            : [],
+          revision,
+        });
+        renderSettings(body);
+        toast("Saved. Changes apply immediately — no skill redeploy needed.");
+      } catch (error) {
+        toast(error.message, "error");
+      } finally {
+        el("saveSettings").disabled = false;
+      }
+    })();
+  };
+
+  el("showPassword").onclick = async () => {
+    if (!el("currentPassword").hidden) {
+      el("currentPassword").hidden = true;
+      el("currentPassword").textContent = "";
+      return;
+    }
+    try {
+      const result = await api("/setup/settings/api-password", {});
+      el("currentPassword").textContent = result.password;
+      el("currentPassword").hidden = false;
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  };
+
+  load().catch((error) => toast(error.message, "error"));
+</script>
+{% endblock %}

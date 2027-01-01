@@ -9,8 +9,7 @@
   <div class="ma-panelhead"><h2>Personal skill</h2></div>
   <form id="skillForm">
     <label class="ma-field">Alexa language<select id="locale"></select></label>
-    <label class="ma-check"><input id="enable_apl" type="checkbox" /> Show artwork and controls on Echo Show</label>
-    <div class="ma-note">This updates the selected personal skill. Other skills are unaffected.</div>
+    <div class="ma-note">This updates the selected personal skill. Other skills are unaffected. Echo Show display is a local setting on <a href="/settings">Settings</a> and applies without redeploying.</div>
     <details class="ma-detail">
       <summary>Advanced skill settings</summary>
       <p class="ma-muted ma-small">The public skill endpoint is set on <a href="/setup/step/1">Application settings</a>; the callback URL shown in <a href="/setup/step/2">Connect to Amazon</a> follows it.</p>
@@ -87,7 +86,6 @@
       option(el("locale"), locale, label);
     });
     el("locale").value = body.values.locale;
-    el("enable_apl").checked = body.values.enable_apl;
     el("skill_certificate_type").value = body.values.skill_certificate_type;
     updateCertificate();
   };
@@ -142,13 +140,14 @@
       await saveSettings(
         {
           locale: el("locale").value,
-          enable_apl: el("enable_apl").checked,
           skill_certificate_type: el("skill_certificate_type").value,
           skill_certificate_pem: certificatePem,
         },
         [],
       );
-      window.toast("Saved. Review and deploy separately to update Amazon.");
+      window.toast(
+        "Saved. Review and deploy separately to update your personal skill.",
+      );
     });
   };
   el("vendors").onchange = () => action(loadSkills);

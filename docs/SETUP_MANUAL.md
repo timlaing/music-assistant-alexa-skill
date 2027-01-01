@@ -50,7 +50,7 @@ The easiest way to run the project is with Docker Compose. This will build and s
 
      ![Step 7.6 - Add PlayAudio Intent](../assets/screenshots/step7-6.png)
 
-   - On the left side go to Interfaces and enable "Audio Player". Enable "Alexa Presentation Language" if you intend to opt into APL rendering (`ENABLE_APL=true`, or `enable_apl: true` in the maintained add-on). Then hit save.
+   - On the left side go to Interfaces and enable "Audio Player" and "Alexa Presentation Language". APL rendering itself is controlled locally by `ENABLE_APL` (the **Settings** page, or `enable_apl: true` in the maintained add-on), so toggling the display does not require redeploying. Then hit save.
 
      ![Step 7.7 - Add Interfaces](../assets/screenshots/step7-7.png)
 

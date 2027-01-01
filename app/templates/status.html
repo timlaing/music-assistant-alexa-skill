@@ -40,7 +40,7 @@
             <span class="ma-state {{ 'ma-ok' if apl_enabled else 'ma-warning' }}"><span class="ma-dot" aria-hidden="true"></span>{{ 'Enabled' if apl_enabled else 'Disabled' }}</span>
         </div>
         <p class="ma-muted">{{ 'Artwork and playback controls are enabled.' if apl_enabled else 'Artwork and playback controls are disabled for this add-on.' }}</p>
-        <div class="ma-note">Track metadata received from Music Assistant is shown in Metadata diagnostics.</div>
+        <div class="ma-note">Change this on <a href="/settings">Settings</a> — it applies immediately and does not require a skill redeploy. Track metadata received from Music Assistant is shown in Metadata diagnostics.</div>
         <details class="ma-detail">
             <summary>Metadata diagnostics</summary>
             <div id="metadata-row">{{ metadata_html | safe }}</div>

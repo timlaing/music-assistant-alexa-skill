@@ -7,10 +7,12 @@ from .status import status_bp
 from .invocations import invocations_bp
 from .simulator import simulator_bp
 from .devices import devices_bp
+from .settings_page import settings_bp
 
 __all__ = [
     "status_bp",
     "invocations_bp",
     "simulator_bp",
     "devices_bp",
+    "settings_bp",
 ]

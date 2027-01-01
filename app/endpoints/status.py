@@ -117,7 +117,13 @@ def _deployment_facts():
     deployment = instance.public_status()
     current = instance.state.get("deployed_settings")
     try:
-        matches = current == settings() if current else False
+        # Ignore the legacy "apl" key in older deployment state: APL rendering
+        # is a local runtime setting, not part of the deployed package.
+        matches = (
+            isinstance(current, dict)
+            and {key: value for key, value in current.items() if key != "apl"}
+            == settings()
+        )
     except DeploymentError:
         matches = False
     ready = deployment.get("phase") == "complete" and matches

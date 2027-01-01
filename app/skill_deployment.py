@@ -151,7 +151,6 @@ def settings():
         "endpoint": endpoint,
         "locale": locale,
         "certificate": certificate,
-        "apl": get_setting("ENABLE_APL", "true").lower() in ("true", "1", "yes", "on"),
     }
 
 
@@ -612,22 +611,18 @@ _APL_SUPPORTED_VIEWPORTS = [
 ]
 
 
-def _configure_apl_interfaces(interfaces, config):
-    """Ensure AUDIO_PLAYER (and APL when enabled) are present in interfaces."""
-    interfaces[:] = [
-        item
-        for item in interfaces
-        if item.get("type") != "ALEXA_PRESENTATION_APL" or config["apl"]
-    ]
-    for interface in ["AUDIO_PLAYER"] + (
-        ["ALEXA_PRESENTATION_APL"] if config["apl"] else []
-    ):
+def _configure_apl_interfaces(interfaces):
+    """Ensure AUDIO_PLAYER and APL are declared with standard viewports.
+
+    APL rendering is a local runtime preference (ENABLE_APL); the deployed
+    manifest always declares the interface so toggling it needs no redeploy.
+    """
+    for interface in ("AUDIO_PLAYER", "ALEXA_PRESENTATION_APL"):
         if not any(item.get("type") == interface for item in interfaces):
             interfaces.append({"type": interface})
-    if config["apl"]:
-        for item in interfaces:
-            if item.get("type") == "ALEXA_PRESENTATION_APL":
-                item["supportedViewports"] = copy.deepcopy(_APL_SUPPORTED_VIEWPORTS)
+    for item in interfaces:
+        if item.get("type") == "ALEXA_PRESENTATION_APL":
+            item["supportedViewports"] = copy.deepcopy(_APL_SUPPORTED_VIEWPORTS)
 
 
 def configure_package(files, manifest_path, config, existing):
@@ -656,7 +651,7 @@ def configure_package(files, manifest_path, config, existing):
     for region in custom.get("regions", {}).values():
         region["endpoint"] = copy.copy(endpoint)
     interfaces = custom.setdefault("interfaces", [])
-    _configure_apl_interfaces(interfaces, config)
+    _configure_apl_interfaces(interfaces)
     prefix = str(PurePosixPath(manifest_path).parent)
     prefix = "" if prefix == "." else prefix + "/"
     model_path = f"{prefix}interactionModels/custom/{locale}.json"
@@ -1608,7 +1603,7 @@ class DeploymentManager:
                 for endpoint in endpoints
             )
             or "AUDIO_PLAYER" not in interfaces
-            or ("ALEXA_PRESENTATION_APL" in interfaces) != config["apl"]
+            or "ALEXA_PRESENTATION_APL" not in interfaces
         ):
             raise DeploymentError(
                 "Amazon configuration did not match the approved endpoint/interfaces. Review and retry."

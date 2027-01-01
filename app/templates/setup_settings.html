@@ -2,57 +2,24 @@
 {% block title %}Application settings — Alexa skill setup{% endblock %}
 {% block heading %}Application settings{% endblock %}
 {% block intro %}
-<p>Connect Music Assistant to your Alexa integration.</p>
+<p>Configure the public routes for your personal Alexa skill and Music Assistant streams.</p>
 {% endblock %}
 {% block setup_content %}
 <section id="applicationSettings" class="ma-panel">
-  <div class="ma-panelhead"><h2>Connection</h2></div>
+  <div class="ma-panelhead"><h2>Public routes</h2></div>
   <form id="settingsForm">
     <label class="ma-field"
       >Public audio URL<input id="ma_hostname" type="url" placeholder="https://streams.example.com" /><small
         >Public HTTPS address for streams and artwork.</small
       ></label
     >
-    <section class="ma-formsection" aria-labelledby="credentials-heading">
-      <h3 id="credentials-heading">API credentials</h3>
-      <p class="ma-muted ma-small">Use these credentials in Music Assistant’s Alexa provider.</p>
-      <label class="ma-field">API username<input id="api_username" autocomplete="off" placeholder="music-assistant" /></label>
-      <label class="ma-field"
-        >Replace API password<input id="api_password" type="password" autocomplete="new-password" placeholder="Saved · leave blank to keep" /><small id="api_password_hint"></small
-      ></label
-      >
-      <div class="ma-actions"><button class="ma-button" id="showPassword" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg> Show saved password</button><output id="currentPassword" hidden></output></div>
-    </section>
     <label class="ma-field"
       >Public skill endpoint<input id="skill_hostname" type="url" placeholder="https://alexa.example.com/ma-alexa-skill/" /><small
         >Public HTTPS address Amazon calls for this skill. Leave blank to use the public audio URL’s origin followed by /ma-alexa-skill/. Override it when your skill is served from a different public host than your streams — the callback URL on the next step follows whatever is saved here.</small
       ></label
     >
-    <section class="ma-formsection" aria-labelledby="ma-control-heading">
-      <h3 id="ma-control-heading">Music Assistant control API</h3>
-      <p class="ma-muted ma-small">
-        Optional, and not needed for basic playback — but without them Music Assistant can’t report what it’s
-        playing, and several status checks stay <em>Unknown</em>. Set them to unlock the Now playing and Alexa
-        players checks, the player picker on Devices, voice pause/resume/stop, and recovery when a one-shot
-        stream URL has expired.
-      </p>
-      <label class="ma-field"
-        >Music Assistant API URL<input id="ma_api_url" type="url" placeholder="http://music-assistant:8095" /><small
-          >The local address of your Music Assistant server, normally port 8095.</small
-        ></label
-      >
-      <label class="ma-field"
-        >Music Assistant access token<input id="ma_api_token" type="password" autocomplete="new-password" placeholder="Saved · leave blank to keep" /><small id="ma_api_token_hint"></small
-      ></label
-      >
-      <label class="ma-check"><input id="clear_ma_api_token" type="checkbox" /> Remove saved Music Assistant token</label>
-    </section>
-    <details class="ma-detail">
-      <summary>Advanced connection settings</summary>
-      <label class="ma-check"><input id="skip_url_validation" type="checkbox" /> Skip stream URL validation</label>
-      <p>Leave validation enabled unless local routing prevents the add-on checking a stream your Echo can reach.</p>
-    </details>
   </form>
+  <p class="ma-small ma-muted">API credentials, Music Assistant control settings and Echo Show display are local runtime settings on <a href="/settings">Settings</a> — saving them there takes effect immediately without redeploying your skill.</p>
 </section>
 {% endblock %}
 {% block setup_actions %}
@@ -64,24 +31,9 @@
   window.renderSettings = (body) => {
     el("ma_hostname").value = body.values.ma_hostname;
     el("skill_hostname").value = body.values.skill_hostname;
-    el("api_username").value = body.values.api_username;
-    el("ma_api_url").value = body.values.ma_api_url;
-    el("skip_url_validation").checked = body.values.skip_url_validation;
-    el("api_password").value = "";
-    el("api_password_hint").textContent = body.secrets_set.api_password
-      ? "Saved. Leave blank to keep the current value."
-      : "Not set.";
-    el("ma_api_token").value = "";
-    el("ma_api_token_hint").textContent = body.secrets_set.ma_api_token
-      ? "Saved. Leave blank to keep the current value."
-      : "Not set.";
-    el("clear_ma_api_token").checked = false;
   };
   window.onSetupStatus = (status) => {
-    const busyNow = busy(status);
-    ["saveSettings", "showPassword"].forEach(
-      (id) => (el(id).disabled = busyNow),
-    );
+    el("saveSettings").disabled = busy(status);
   };
   el("settingsForm").onsubmit = (event) => {
     event.preventDefault();
@@ -90,27 +42,11 @@
         {
           ma_hostname: el("ma_hostname").value,
           skill_hostname: el("skill_hostname").value,
-          api_username: el("api_username").value,
-          api_password: el("api_password").value,
-          ma_api_url: el("ma_api_url").value,
-          ma_api_token: el("ma_api_token").value,
-          skip_url_validation: el("skip_url_validation").checked,
         },
-        el("clear_ma_api_token").checked ? ["ma_api_token"] : [],
+        [],
       );
       window.toast("Saved. Continue to the next step.");
     });
   };
-  el("showPassword").onclick = () =>
-    action(async () => {
-      if (!el("currentPassword").hidden) {
-        el("currentPassword").hidden = true;
-        el("currentPassword").textContent = "";
-        return;
-      }
-      const result = await api("/setup/settings/api-password", {});
-      el("currentPassword").textContent = result.password;
-      el("currentPassword").hidden = false;
-    });
 </script>
 {% endblock %}
