@@ -720,10 +720,7 @@ class DeploymentManager:
                     "Amazon may have accepted an import without returning its recovery ID. Further deployments are blocked; reconcile the operation with Amazon before retrying."
                 )
             result.update(
-                apl_deployment_needed=(self.state.get("deployed_settings") or {}).get(
-                    "apl"
-                )
-                is False,
+                apl_deployment_needed=self._apl_deployment_needed(),
                 import_unknown=bool(self.state.get("import_unknown")),
                 connected=ready,
                 configuration_error=error,
@@ -731,6 +728,12 @@ class DeploymentManager:
                 and result["phase"] not in BUSY,
             )
             return result
+
+    def _apl_deployment_needed(self):
+        return self.state.get(
+            "apl_deployment_needed",
+            (self.state.get("deployed_settings") or {}).get("apl") is False,
+        )
 
     def authorize(self, browser_nonce, oauth=None):
         """Build Amazon's consent URL from one oauth_config() snapshot.
@@ -1345,6 +1348,7 @@ class DeploymentManager:
             vendor_id=review["vendor"],
             creation_unknown=False,
             deployed_settings=review["settings"],
+            apl_deployment_needed=self._apl_deployment_needed(),
             # Unknown until Amazon's export confirms it: the previous value
             # must not outlive the window before _verify_deployed_package().
             live_invocation=None,
@@ -1703,6 +1707,7 @@ class DeploymentManager:
             ) from exc
         self.update(
             phase="complete",
+            apl_deployment_needed=config.get("apl") is False,
             message="Amazon confirmed the import, approved package, endpoint and development enablement. Test playback on your Echo.",
             verified_at=time.time(),
             import_path=None,
@@ -1824,6 +1829,7 @@ def _save_settings():
             changes["review"] = None
         if changes:
             instance.update(**changes)
+        result["apl_deployment_needed"] = instance._apl_deployment_needed()
     return jsonify(**result)
 
 

@@ -469,6 +469,19 @@ def test_failed_import_not_enabled(deployment):
     assert manager.state.get("phase") != "complete"
 
 
+def test_apl_deployment_notice_survives_failed_import(deployment):
+    manager, amazon = deployment
+    manager.update(deployed_settings={**settings(), "apl": False})
+    amazon.import_status = "FAILED"
+    with pytest.raises(DeploymentError, match="package import failed"):
+        deploy(manager)
+    assert manager.public_status()["apl_deployment_needed"]
+
+    amazon.import_status = "SUCCEEDED"
+    manager.finish()
+    assert not manager.public_status()["apl_deployment_needed"]
+
+
 def test_restart_can_resume_accepted_import(deployment):
     manager, amazon = deployment
     manager.prepare("vendor", SKILL, False)

@@ -45,5 +45,6 @@ def test_settings_page_updates_apl_without_changing_deployment_settings(client):
     )
     assert response.status_code == 200
     assert response.json["values"]["enable_apl"] is True
+    assert response.json["apl_deployment_needed"] is True
     assert settings() == before
     assert client.get("/setup/status", headers=AUTH).json["review"] == review

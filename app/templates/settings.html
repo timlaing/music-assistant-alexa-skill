@@ -130,7 +130,12 @@
           revision,
         });
         renderSettings(body);
-        toast("Saved. Changes apply immediately — no skill redeploy needed.");
+        el("aplDeploymentNotice").hidden = !body.apl_deployment_needed;
+        toast(
+          body.values.enable_apl && body.apl_deployment_needed
+            ? "Saved. Deploy your skill once to enable Echo Show display."
+            : "Saved. Changes apply immediately — no skill redeploy needed.",
+        );
       } catch (error) {
         toast(error.message, "error");
       } finally {
